@@ -5,6 +5,13 @@ from pathlib import Path
 from queue import Full, Queue
 from threading import Thread
 
+PRESTART_MESSAGES = {
+    "locked": "C 板尚未 READY。保持车体静止，核对动力配置、编码器、IMU 校零和电源状态。",
+    "setup_required": "等待推杆回零并释放扭矩。READY 时长按 KEY 至少 2 秒后松开进入 SETUP。",
+    "waiting_for_fresh_vision": "等待新鲜的视觉识别。检查镜头视野、模型、帧龄及串口往返时延。",
+    "ready_for_key": "起跑条件已满足。准备好后短按并松开 C 板 KEY。",
+}
+
 
 class DecisionJournal:
     def __init__(self, path, capacity=96):
@@ -42,6 +49,12 @@ class DecisionJournal:
                     self.file.write(
                         json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n"
                     )
+                    if (
+                        item.get("event") == "prestart"
+                        and item.get("reason") in PRESTART_MESSAGES
+                    ):
+                        # Terminal/USB output belongs on this writer thread, outside the wheel loop.
+                        print(PRESTART_MESSAGES[item["reason"]], flush=True)
         except Exception as exc:
             self.error = exc
 

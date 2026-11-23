@@ -2,10 +2,10 @@
 
 import importlib.util
 import multiprocessing
-from functools import partial
 import tempfile
 import time
 import unittest
+from functools import partial
 from pathlib import Path
 
 from rescue_cboard import CBoard, MatchState, StopReason
@@ -83,7 +83,13 @@ class RuntimeFirmwareTest(unittest.TestCase):
     def runner(self, actuator=False, runtime=None, **hooks):
         if actuator:
             self.c.sdk_boot_with_servo()
-        cfg = runtime or RuntimeConfig(0.16, 550, 1500, drive_only=not actuator)
+        cfg = runtime or RuntimeConfig(
+            0.16,
+            550,
+            1500,
+            drive_only=not actuator,
+            expected_profile_sha256="a5" * 32 if actuator else None,
+        )
         r = MatchRunner(
             self.board,
             self.plan,
@@ -190,7 +196,9 @@ class RuntimeFirmwareTest(unittest.TestCase):
         r = MatchRunner(
             self.board,
             policy,
-            RuntimeConfig(0.16, 550, 1500, start_pose=pose),
+            RuntimeConfig(
+                0.16, 550, 1500, start_pose=pose, expected_profile_sha256="a5" * 32
+            ),
             log=self.events.append,
         )
         r.start()
@@ -200,7 +208,7 @@ class RuntimeFirmwareTest(unittest.TestCase):
             if i == 59:
                 self.c.sdk_key(0)
             self.port.advance(20)
-            r.tick(None)
+            r.tick(self.frame() if i < 60 else None)
         self.assertEqual(self.board.read_status().match_state, MatchState.RUNNING)
         x, furthest = 1.361, 0.0
         for i in range(95):
@@ -213,7 +221,9 @@ class RuntimeFirmwareTest(unittest.TestCase):
                     furthest, min(1.0, (f.push_position_ticks - 500) / (1300 * 0.55))
                 )
             x = min(x + 0.018, 1.361 + 0.129 * furthest)
-            data = world["frame"](i, pose, [("green", (x, 1.45))], occluded=x > 1.434)
+            data = world["frame"](
+                100 + i, pose, [("green", (x, 1.45))], occluded=x > 1.434
+            )
             data["captured_ms"] = self.port.now()
             result = r.tick(Scene.from_dict(data))
             self.assertIsNone(result)
@@ -369,6 +379,7 @@ class RuntimeFirmwareTest(unittest.TestCase):
             0.16,
             550,
             1500,
+            expected_profile_sha256="a5" * 32,
             level_gravity_mg=(1000 * math.sin(t), 0, 1000 * math.cos(t)),
         )
         r = self.runner(actuator=True, runtime=cfg, start_lane=lane)
@@ -405,6 +416,77 @@ class RuntimeFirmwareTest(unittest.TestCase):
             self.port.advance(20)
             r.tick(self.frame())
         self.assertEqual(self.board.read_status().match_state, MatchState.READY)
+
+    def test_commissioned_rehearsal_controls_only_wheels_and_records_physical_stop(
+        self,
+    ):
+        class Policy(Planner):
+            minimum_clearance_m = 0.18
+
+            def __init__(self):
+                super().__init__(Intent("drive", 0.04, 0, "observed ground"))
+                self.visits = []
+                self.samples = []
+
+            def set_wheel_feedback(self, confirmed):
+                self.samples.append(confirmed)
+
+            def step(self, *args):
+                if self.action.kind == "hold" and self.samples[-1] and not self.visits:
+                    self.visits.append({"label": "green", "zone": "red_supply"})
+                return super().step(*args)
+
+        self.plan = Policy()
+        self.c.sdk_boot_rehearsal()
+        cfg = RuntimeConfig(
+            0.16, 1, 1000, rehearsal=True, expected_profile_sha256="5a" * 32
+        )
+        r = self.runner(runtime=cfg)
+        self.press_key(
+            r, count=105
+        )  # A long press cannot request preparation or a servo home.
+        self.assertEqual(self.board.read_status().match_state, MatchState.READY)
+        self.press_key(r)
+        self.assertGreater(self.board.read_feedback().requested_left_mm_s, 0)
+        self.plan.action = Intent("hold", reason="confirm endpoint")
+        for _ in range(4):
+            self.port.advance(20)
+            r.tick(self.frame())
+        self.assertTrue(any(e["event"] == "rehearsal_visit" for e in self.events))
+        decisions = [e for e in self.events if e["event"] == "decision"]
+        self.assertIn(False, [e["stationary"] for e in decisions])
+        self.assertEqual(decisions[-1]["minimum_clearance_m"], 0.18)
+        self.plan.action = Intent("deliver", reason="invalid rehearsal policy output")
+        self.port.advance(20)
+        r.tick(self.frame())
+        self.assertEqual(self.board.read_feedback().requested_right_mm_s, 0)
+        self.assertFalse(any(f.kind == fixture.wire.PUSH for f in self.port.requests))
+
+    def test_field_mode_and_digest_must_match_before_any_control(self):
+        for boot, rehearsal, digest in (
+            (self.c.sdk_boot_with_servo, True, "a5" * 32),
+            (self.c.sdk_boot_rehearsal, True, "ff" * 32),
+            (self.c.sdk_boot_rehearsal, False, "5a" * 32),
+        ):
+            with self.subTest(rehearsal=rehearsal, digest=digest):
+                self.setUp()
+                boot()
+                cfg = RuntimeConfig(
+                    0.16, 1, 1000, rehearsal=rehearsal, expected_profile_sha256=digest
+                )
+                with self.assertRaises(ValueError):
+                    MatchRunner(self.board, self.plan, cfg).start()
+                self.assertFalse(
+                    any(
+                        f.kind
+                        in (
+                            fixture.wire.PUSH,
+                            fixture.wire.WHEELS,
+                            fixture.wire.VISION_READY,
+                        )
+                        for f in self.port.requests
+                    )
+                )
 
     def test_camera_exception_closes_running_board(self):
         class Source:

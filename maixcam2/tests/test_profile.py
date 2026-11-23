@@ -1,10 +1,10 @@
 """Validate a completed match configuration on a workstation without any Maix module."""
 
 import json
-from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from pathlib import Path
 
 from rescue_vision.cli import _match_parts, _vision
 from rescue_vision.types import LABELS
@@ -38,6 +38,7 @@ class ProfileTest(unittest.TestCase):
             )
             settings["runtime"].update(
                 track_m=0.17,
+                expected_profile_sha256="ab" * 32,
                 start_pose=[0.9, 1.45, 0],
                 level_gravity_mg=[0, 0, 1000],
                 push_extent_permille=800,

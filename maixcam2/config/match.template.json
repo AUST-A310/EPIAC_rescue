@@ -7,6 +7,7 @@
     "fps": 30,
     "read_timeout_ms": 70,
     "camera_lag_ms": null,
+    "mount_id": null,
     "conf": 0.45,
     "iou": 0.45
   },
@@ -21,7 +22,8 @@
     "lease_ms": 120,
     "start_pose": null,
     "level_gravity_mg": null,
-    "max_plane_tilt_deg": 15.0
+    "max_plane_tilt_deg": 15.0,
+    "expected_profile_sha256": null
   },
   "mission": {
     "team": null,
@@ -62,5 +64,6 @@
     }
   },
   "start_lane": null,
-  "localization": null
+  "localization": null,
+  "mode": "match"
 }

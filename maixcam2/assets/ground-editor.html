@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>地面标定点选</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 2rem auto; max-width: 1100px; padding: 0 1rem; color: #202c32; background: #faf9f6; font: 16px/1.5 Inter, "PingFang SC", sans-serif }
+    h1 { font-size: 1.75rem }
+    canvas { display: block; max-width: 100%; height: auto; background: #ddd; cursor: crosshair; outline: 1px solid #53676b }
+    button, input, select { font: inherit; margin: 3px; padding: 3px }
+    button { cursor: pointer }
+    input[type=number] { width: 6em }
+    tr.active { background: #ddf1ec }
+    table { border-collapse: collapse }
+    th, td { text-align: left; padding: .25rem }
+    #status { color: #215453 }
+  </style>
+</head>
+<body>
+  <h1>地面标定点选</h1>
+  <p>固定车体和相机，实测地面点相对于两轮轴线中点的前向、左向距离。先选表格行，再点原图对应位置；可重复点击修正。独立检查点覆盖推口、中央摆阵和区域入口。</p>
+  <label>相机安装编号 <input id="mount" placeholder="例如 mount-01"></label>
+  <p id="status" role="status"></p>
+  <canvas id="frame"></canvas>
+  <table>
+    <thead><tr><th>点位</th><th>用途</th><th>位置</th><th>前向 m</th><th>左向 m</th><th>原图像素</th></tr></thead>
+    <tbody id="points"></tbody>
+  </table>
+  <button id="add" type="button">添加点位</button>
+  <button id="remove" type="button">移除当前点</button>
+  <button id="save" type="button">下载测点 JSON</button>
+
+  <script>
+    const source = /*IMAGE_DATA*/;
+    const image = new Image();
+    const canvas = document.querySelector("#frame");
+    const context = canvas.getContext("2d");
+    const table = document.querySelector("#points");
+    const status = document.querySelector("#status");
+    const pixels = [];
+    let selected = 0;
+
+    function redraw() {
+      if (!image.naturalWidth) return;
+      context.drawImage(image, 0, 0);
+      pixels.forEach((point, index) => {
+        if (!point) return;
+        const [x, y] = point;
+        context.fillStyle = index === selected ? "#ffda36" : "#20ebbf";
+        context.fillRect(x - 2, y - 2, 5, 5);
+        context.font = "13px sans-serif";
+        context.fillText(String(index + 1), x + 4, y - 4);
+      });
+    }
+
+    function selectPoint(index) {
+      selected = index;
+      Array.from(table.rows).forEach((row, n) => {
+        row.classList.toggle("active", n === index);
+        row.cells[0].firstElementChild.textContent = n + 1;
+      });
+      status.textContent = "正在点选第 " + (index + 1) + " 点";
+      redraw();
+    }
+
+    function addPoint(role = "fit", region = "near") {
+      const row = table.insertRow();
+      pixels.push(null);
+      row.innerHTML = `
+        <td><button type="button"></button></td>
+        <td><select><option value="fit">拟合</option><option value="check">独立检查</option></select></td>
+        <td><select><option value="near">推口</option><option value="center">中央</option><option value="gate">入口</option></select></td>
+        <td><input type="number" step="any"></td>
+        <td><input type="number" step="any"></td><td>待点选</td>`;
+      row.cells[1].firstElementChild.value = role;
+      row.cells[2].firstElementChild.value = region;
+      row.onclick = () => selectPoint(row.sectionRowIndex);
+      selectPoint(row.sectionRowIndex);
+    }
+
+    canvas.onclick = event => {
+      const rect = canvas.getBoundingClientRect();
+      const pixel = (distance, length, original) =>
+        Math.max(0, Math.min(original - 1, Math.floor(distance * original / length)));
+      const u = pixel(event.clientX - rect.left, rect.width, canvas.width);
+      const v = pixel(event.clientY - rect.top, rect.height, canvas.height);
+      pixels[selected] = [u, v];
+      table.rows[selected].cells[5].textContent = u + ", " + v;
+      redraw();
+    };
+
+    function measurements() {
+      const mount = document.querySelector("#mount").value.trim();
+      if (!mount) throw Error("请填写相机安装编号");
+      const data = {image_size: source.image_size, image_sha256: source.image_sha256,
+                    mount_id: mount, fit: [], check: [], check_regions: []};
+      pixels.forEach((uv, index) => {
+        const cells = table.rows[index].cells;
+        const x = cells[3].firstElementChild.valueAsNumber;
+        const y = cells[4].firstElementChild.valueAsNumber;
+        if (!uv || !Number.isFinite(x) || !Number.isFinite(y))
+          throw Error("请补全第 " + (index + 1) + " 点");
+        const role = cells[1].firstElementChild.value;
+        data[role].push([...uv, x, y]);
+        if (role === "check") data.check_regions.push(cells[2].firstElementChild.value);
+      });
+      if (data.fit.length < 4 || new Set(data.check_regions).size < 3)
+        throw Error("至少需要四个拟合点，三个区域各一个独立检查点");
+      return data;
+    }
+
+    document.querySelector("#add").onclick = () => addPoint();
+    document.querySelector("#remove").onclick = () => {
+      if (pixels.length === 1) return;
+      table.deleteRow(selected);
+      pixels.splice(selected, 1);
+      selectPoint(Math.min(selected, pixels.length - 1));
+    };
+    document.querySelector("#save").onclick = () => {
+      try {
+        const blob = new Blob([JSON.stringify(measurements(), null, 2)], {type: "application/json"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "ground-points.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status.textContent = "已生成 ground-points.json";
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    };
+    image.onload = () => {
+      [canvas.width, canvas.height] = source.image_size;
+      for (let i = 0; i < 4; ++i) addPoint();
+      ["near", "center", "gate"].forEach(region => addPoint("check", region));
+      selectPoint(0);
+    };
+    image.src = source.src;
+  </script>
+</body>
+</html>

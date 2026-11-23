@@ -31,6 +31,8 @@ class RuntimeConfig:
     drive_only: bool = False  # Raised-wheel alignment, yaw only.
     level_gravity_mg: tuple[float, float, float] = (0.0, 0.0, 1000.0)
     max_plane_tilt_deg: float = 15.0
+    rehearsal: bool = False  # Ground navigation with a commissioned wheel-only board.
+    expected_profile_sha256: str | None = None
 
     def __post_init__(self):
         if not math.isfinite(self.track_m) or self.track_m <= 0:
@@ -68,6 +70,19 @@ class RuntimeConfig:
             or not 0 < self.max_plane_tilt_deg < 90
         ):
             raise ValueError("use measured level IMU vector and a valid tilt tolerance")
+        if type(self.rehearsal) is not bool or (self.drive_only and self.rehearsal):
+            raise ValueError(
+                "match, wheel-only rehearsal and raised alignment are mutually exclusive"
+            )
+        digest = self.expected_profile_sha256
+        if digest is not None and (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)
+        ):
+            raise ValueError(
+                "expected_profile_sha256 must be the lowercase manifest digest"
+            )
         if type(self.drive_only) is not bool:
             raise ValueError("drive_only must be boolean")
 
@@ -146,6 +161,10 @@ class MatchRunner:
             localizer.reset()
         self._history = _PoseHistory()
         self._session = 0
+        self._last_ready_id = self._last_ready_capture = -1
+        self._vision_until_host = -1
+        self._prestart_reason = None
+        self._pusher_stowed = False
         self._last_id = self._last_capture = -1
         self._last_feedback = self._last_telemetry_log = -10_000
         self._cutoff = 0
@@ -177,16 +196,34 @@ class MatchRunner:
             | Capability.MOTION_ENABLED
             | Capability.ENCODERS
         )
-        if not c.drive_only:
+        required |= Capability.IDENTITY
+        if not c.drive_only and not c.rehearsal:
             required |= Capability.PUSHER | Capability.HOME_SWITCH
         if (
             not b.supports(required)
             or b.profile is None
             or not b.profile.config_valid
-            or (not c.drive_only and not b.profile.push_calibrated)
+            or (not c.drive_only and not c.rehearsal and not b.profile.push_calibrated)
         ):
             raise ValueError(
                 "motion mode requires the matching commissioned C-board profile"
+            )
+        identity = b.read_identity()
+        purpose = (
+            "raised" if c.drive_only else ("rehearsal" if c.rehearsal else "match")
+        )
+        if identity.mode != purpose or (
+            purpose != "match" and b.supports(Capability.PUSHER)
+        ):
+            raise ValueError(
+                f"installed C-board profile is {identity.mode!r}; this run requires {purpose!r}"
+            )
+        if not c.drive_only and (
+            not c.expected_profile_sha256
+            or identity.profile_sha256 != c.expected_profile_sha256
+        ):
+            raise ValueError(
+                "C-board profile SHA-256 differs from the measured field manifest"
             )
         if c.lease_ms > welcome.max_lease_ms:
             raise ValueError("configured action lease exceeds the board limit")
@@ -196,7 +233,10 @@ class MatchRunner:
         self._cutoff = b.now_ms()
         self._event(
             "connected",
+            mode="align" if c.drive_only else ("rehearse" if c.rehearsal else "match"),
             drive_only=c.drive_only,
+            profile_sha256=identity.profile_sha256,
+            source_revision=identity.source_revision,
             max_wheel_mm_s=b.profile.max_wheel_mm_s,
         )
 
@@ -281,7 +321,7 @@ class MatchRunner:
 
     def _setup(self):
         # The board enters SETUP only via an intentional long physical KEY press with wheel power inhibited.
-        if self.config.drive_only or self._setup_released:
+        if self.config.drive_only or self.config.rehearsal or self._setup_released:
             return
         b = self.board
         f = self._feedback()
@@ -478,7 +518,37 @@ class MatchRunner:
             if mode not in (MatchState.LOCKED, MatchState.READY):
                 raise RuntimeError("unknown board match state")
             if b.now_ms() - self._last_feedback >= 50:
-                self._feedback()
+                self._pusher_stowed = self._feedback().pusher_stowed
+            visual_lease = min(c.lease_ms, c.max_scene_age_ms)
+            if (
+                mode == MatchState.READY
+                and not c.drive_only
+                and self._fresh(scene)
+                and b.now_ms() - scene.captured_ms + b.clock.round_trip_ms + 4
+                < visual_lease
+                and scene.detections
+                and scene.frame_id > self._last_ready_id
+                and scene.captured_ms > self._last_ready_capture
+            ):
+                self._last_ready_id, self._last_ready_capture = (
+                    scene.frame_id,
+                    scene.captured_ms,
+                )
+                b.vision_ready(observed_at_ms=scene.captured_ms, lease_ms=visual_lease)
+                self._vision_until_host = (
+                    scene.captured_ms + visual_lease - b.clock.round_trip_ms - 4
+                )
+            if mode == MatchState.LOCKED:
+                reason = "locked"
+            elif not (c.drive_only or c.rehearsal or self._pusher_stowed):
+                reason = "setup_required"
+            elif not c.drive_only and b.now_ms() >= self._vision_until_host:
+                reason = "waiting_for_fresh_vision"
+            else:
+                reason = "ready_for_key"
+            if reason != self._prestart_reason:
+                self._event("prestart", reason=reason)
+                self._prestart_reason = reason
             return None
         if self._new_pose(state):
             return None
@@ -512,6 +582,15 @@ class MatchRunner:
         intent = None
         source = "decision"
         extra = {}
+        stationary = (
+            self._stationary(f)
+            and f.gyro_z_mrad_s is not None
+            and abs(f.gyro_z_mrad_s) <= 60
+        )
+        if c.rehearsal:
+            self.mission.set_wheel_feedback(stationary)
+            extra["stationary"] = stationary
+        prior_visits = len(self.mission.visits) if c.rehearsal else 0
         if self._in_lane():
             tilt = self._tilt_deg(f)
             if tilt is None:
@@ -520,7 +599,8 @@ class MatchRunner:
             if intent is not None:
                 if intent.kind not in ("drive", "hold") or intent.linear_m_s < 0:
                     raise ValueError("start lane may only hold or drive forward")
-                source, extra = "start_lane_decision", {"tilt_deg": tilt}
+                source = "start_lane_decision"
+                extra["tilt_deg"] = tilt
             elif self._in_lane():
                 raise RuntimeError(
                     "start lane must retire before handing over to field navigation"
@@ -541,6 +621,8 @@ class MatchRunner:
             if not self._fresh(scene):
                 return self._hold("landmark_check_expired")
             intent = self.mission.step(scene, pose, decision_ms, remaining)
+            if c.rehearsal:
+                extra["minimum_clearance_m"] = self.mission.minimum_clearance_m
         if self._log is not None:
             self._event(
                 source,
@@ -558,6 +640,9 @@ class MatchRunner:
                 },
                 **extra,
             )
+        if c.rehearsal:
+            for visit in self.mission.visits[prior_visits:]:
+                self._event("rehearsal_visit", visit=visit, frame_id=scene.frame_id)
         if not self._fresh(scene):
             return self._hold("decision_expired")
         if not scene.detections:
@@ -565,8 +650,8 @@ class MatchRunner:
         if intent.kind == "hold":
             return self._hold(intent.reason)
         if intent.kind == "deliver":
-            if c.drive_only:
-                return self._hold("wheel_bench_has_no_delivery")
+            if c.rehearsal or c.drive_only:
+                return self._hold("wheel_only_mode_has_no_delivery")
             if self._delivery is None:
                 self._delivery = SingleDelivery(
                     c.push_extent_permille, c.push_stage_timeout_ms

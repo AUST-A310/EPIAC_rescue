@@ -21,3 +21,18 @@ python3 -m rescue_vision.inspect_log runs/bench.jsonl
 | `pose_lost`、`relocated`、`stop_events` | 分别按丢位原因、修正来源计次，并按文件顺序列出主机 STOP、C 板终止原因和推杆中止。一次中止可能同时留下多条事件。板端终止代码为 1 KEY、2 主机 STOP、3 租期、4 故障、5 比赛时间、6 板端控制周期超时（RUNNING 中相隔超过 30 ms）；保留 `faults` 原始位图供核对。 |
 
 例如图像帧龄 P95 接近配置的 `max_scene_age_ms`，同时 `vision_missing_or_stale` 频繁出现，可以复查曝光延迟标定和板上推理负载。如果每次识别都有新决策，但实际轮速始终为零，再查看 `wheel_interlock`、`pusher_phases` 和 C 板反馈。原始遥测单位、有效位与故障位见[下位机串口规范](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/protocol.md)。
+
+## 现场访问证据和整场报告
+
+`run_profile` 记录运行模式、来源和相机配置及地面图的摘要，`connected` 带板端配置指纹和固件版本。`prestart` 记录等板上 READY、等推杆回零、等视觉帧或可以按键。机器人开始计时以 C 板进入 RUNNING 为准。记录中的 `now_ms` 为单调时钟，可用于同轮求差。
+
+`rehearsal_visit` 含目标端和己方区域端的观察。程序在实际相机采集进程中暂存有限数量的 RGB 原图，按帧号与曝光时间匹配。阶段切换和访问时异步写出无叠加 PNG，`frame_evidence` 给出落盘结果。把 `round.jsonl` 与旁边的 `round.jsonl.frames/` 一起带回。后台写入来不及、原图被覆盖、拷贝后文件缺失或被修改时，复盘报告会标注原因。报告的配对访问和程序估分均须对照实物录像。
+
+```sh
+python3 main.py replay config/rehearse.json runs/round.jsonl --compare
+python3 main.py report runs/round.jsonl --output reports/round
+# 正式比赛后用现场记录填写 scores.json，例如 {"match-A.jsonl":5,"match-B.jsonl":0}
+python3 main.py report runs/match-A.jsonl runs/match-B.jsonl --referee scores.json --output reports/matches
+```
+
+`report.md` 列出各轮起跑后时长、停车原因、访问和估分，附原始端点图链接。`rounds.json` 另含分阶段帧号、首绿用时、交付周期及误差统计。最长停轮只使用带独立编码器采样的读数，时间间隙超过 400 ms 时重新计段。完整日志要求有效结束记录且无丢行。实车正式场次从起跑就进入成功率分母，含中断和零分轮；首绿 P95 基于日志完整的成功样本。手填裁判分只进入有实际起跑记录的正式轮次。

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 
 from .types import Intent
 
@@ -110,6 +111,65 @@ def _fully_inside(inner, outer, margin=1.0):
                 <= margin
             ):
                 return False
+    return True
+
+
+def _overlap(a, b):
+    if any(_inside(p, b) for p in a) or any(_inside(q, a) for q in b):
+        return True
+    for p, q in _edges(a):
+        for x, y in _edges(b):
+            if (
+                max(p[0], q[0]) < min(x[0], y[0])
+                or max(x[0], y[0]) < min(p[0], q[0])
+                or max(p[1], q[1]) < min(x[1], y[1])
+                or max(x[1], y[1]) < min(p[1], q[1])
+            ):
+                continue
+            if (
+                _cross(p, q, x) * _cross(p, q, y) <= 0
+                and _cross(x, y, p) * _cross(x, y, q) <= 0
+            ):
+                return True
+    return False
+
+
+def _covered_pixels(ring, allowed):
+    """Cover the whole strip rather than isolated samples. Keep replay usable without OpenCV."""
+    if any(_fully_inside(ring, p, margin=0.0) for p in allowed):
+        return True
+    # Areas with holes arrive as several disjoint/abutting positive polygons.
+    # Test horizontal scanline intervals including narrow breaks at polygon vertices.
+    low, high = min(y for _, y in ring), max(y for _, y in ring)
+    if high - low < 1.0 or not allowed:
+        return False
+    rows = {low, high, *(float(y) for y in range(math.ceil(low), math.ceil(high)))}
+    for poly in (ring, *allowed):
+        rows.update(y for _, y in poly if low < y < high)
+    ordered = sorted(rows)
+
+    def spans(poly, y):
+        xs = sorted(
+            a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            for a, b in _edges(poly)
+            if min(a[1], b[1]) <= y < max(a[1], b[1])
+        )
+        return zip(xs[0::2], xs[1::2])
+
+    for start, end in pairwise(ordered):
+        for frac in (0.001, 0.5, 0.999):
+            y = start + (end - start) * frac
+            for left, right in spans(ring, y):
+                for x1, x2 in sorted(
+                    segment for p in allowed for segment in spans(p, y)
+                ):
+                    if x1 > left + 1e-7:
+                        break
+                    left = max(left, x2)
+                    if left >= right - 1e-7:
+                        break
+                if left < right - 1e-7:
+                    return False
     return True
 
 
@@ -309,22 +369,42 @@ class _View:
         except ValueError:
             return None
 
-    def visible_clear(self, p, target=None, zone=None):
-        uv = self.pixel(p)
-        if uv is None:
+    def clear_strip(self, heading, near, far, half_width, target=None, zone=None):
+        axis = _unit(heading)
+        points = [
+            self.pixel(_add(_add(self.pos, axis, x), _side(axis), y))
+            for x, y in (
+                (near, -half_width),
+                (far, -half_width),
+                (far, half_width),
+                (near, half_width),
+            )
+        ]
+        return self.clear_area(points, target, zone)
+
+    def clear_area(self, points, target=None, zone=None, registered_zone=()):
+        if any(p is None for p in points):
             return False
-        if any(
-            name != zone and any(_inside(uv, ring) for ring in masks)
+        allowed = list(self.free)
+        if target is not None:
+            allowed.append(target.detection.outline)
+        allowed.extend(self.zones.get(zone, ()))
+        if registered_zone:
+            allowed.append(registered_zone)
+        forbidden = [
+            det.outline
+            for det in self.blocks
+            if target is None or det is not target.detection
+        ]
+        forbidden.extend(
+            ring
             for name, masks in self.zone_evidence.items()
-        ):
-            return False
-        if any(det is not target and _inside(uv, det.outline) for det in self.blocks):
-            return False
-        return (
-            any(_inside(uv, poly) for poly in self.free)
-            or (target is not None and _inside(uv, target.outline))
-            or any(_inside(uv, poly) for poly in self.zones.get(zone, ()))
+            if name != zone
+            for ring in masks
         )
+        return not any(
+            _overlap(points, poly) for poly in forbidden
+        ) and _covered_pixels(points, allowed)
 
     def field_clear(self, p, r):
         a, b, c, d = self.cfg.field_bounds
@@ -356,24 +436,24 @@ class _View:
             return False
         # The already occupied disk is not visible to a forward camera. Beyond the measured
         # near blind region, require explicit traversable ground across the advancing nose.
-        for length in (lead - 0.04, lead, lead + 0.035):
-            for lateral in (-r, -r / 2, 0.0, r / 2, r):
-                p = _add(_add(self.pos, direction, length), _side(direction), lateral)
-                goal = (
-                    f"{self.cfg.team}_{'medical' if target.label == 'injured' else 'supply'}"
-                    if target
-                    else None
-                )
-                if not self.visible_clear(
-                    p, target.detection if target else None, goal
-                ):
-                    return False
-        return True
+        goal = (
+            f"{self.cfg.team}_{'medical' if target.label == 'injured' else 'supply'}"
+            if target
+            else None
+        )
+        far = max(lead + 0.035, r + math.dist(self.pos, stop_center))
+        return self.clear_strip(heading, self.cfg.blind_front_m, far, r, target, goal)
 
     def pivot_clear(self, target=None):
         radius = max(self.cfg.robot_radius_m, self.cfg.contact_m)
         return (
-            bool(self.free)
+            self.clear_strip(
+                self.yaw,
+                max(radius, self.cfg.blind_front_m),
+                max(radius, self.cfg.blind_front_m) + 0.045,
+                radius,
+                target,
+            )
             and self.field_clear(self.pos, radius)
             and not self.obstacles(self.pos, self.pos, radius, target)
         )
@@ -796,25 +876,20 @@ class Mission:
             old = prior[0].pixel(end)
             if old is None or not _inside(old, prior[1]):
                 return False
-        for i in range(7):
-            p = _add(start, direction, self.cfg.delivery_reach_m * i / 6)
-            for width in (-r, 0.0, r):
-                side = _add(p, _side(direction), width)
-                if v.visible_clear(side, item.detection, zone):
-                    continue
-                if prior is None:
-                    return False
-                old, cur = prior[0].pixel(side), v.pixel(side)
-                if (
-                    old is None
-                    or cur is None
-                    or not _inside(old, prior[1])
-                    or any(
-                        d is not item.detection and _inside(cur, d.outline)
-                        for d in v.blocks
-                    )
-                ):
-                    return False
+        swept = [
+            v.pixel(_add(p, _side(direction), width))
+            for p, width in ((start, -r), (end, -r), (end, r), (start, r))
+        ]
+        registered = ()
+        if prior is not None:
+            try:
+                warped = tuple(v.pixel(prior[0].world(pt)) for pt in prior[1])
+                if all(pt is not None for pt in warped):
+                    registered = warped
+            except ValueError:
+                pass
+        if not v.clear_area(swept, item, zone, registered):
+            return False
         if self._stroke is None:
             self._zone_ref = (v, clean)
         return True

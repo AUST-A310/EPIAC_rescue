@@ -1,16 +1,22 @@
 """Command-line entry point for the MaixCAM2 app. Hardware is opened only by explicit live commands."""
 
 import argparse
-from dataclasses import asdict
-from functools import partial
 import json
 import math
-from pathlib import Path
 import time
+from dataclasses import asdict
+from functools import partial
+from pathlib import Path
 
 from .bench import BenchAlign
-from .geometry import GroundMap, fit_ground
-from .types import Scene
+from .profiles import _match_parts, _vision
+from .replay import replay
+
+
+def profile_hash(path):
+    from hashlib import sha256
+
+    return sha256(path.read_bytes()).hexdigest()
 
 
 def _json(path):
@@ -21,66 +27,23 @@ def _print(obj):
     print(json.dumps(obj, ensure_ascii=False, allow_nan=False, default=str))
 
 
-def _vision(settings, profile):
-    cfg = dict(settings["vision"])
-    if cfg.get("model"):
-        cfg["model"] = str((profile.parent / cfg["model"]).resolve())
-    return cfg
-
-
-def _mission(settings, profile):
-    from .mission import Mission, MissionConfig
-
-    ground = GroundMap.from_dict(_json(profile.parent / settings["ground"]))
-    max_err = settings["max_projection_error_m"]
-    if (
-        not math.isfinite(max_err)
-        or not 0 < max_err
-        or ground.validation_max_error_m > max_err
-    ):
-        raise ValueError("ground map failed the configured held-out error limit")
-    size = settings["vision"]["width"], settings["vision"]["height"]
-    if size != ground.image_size:
-        raise ValueError("calibration resolution differs from source image")
-    return Mission(MissionConfig.from_dict(settings["mission"]), ground)
-
-
-def _runtime_settings(s):
-    from .runtime import RuntimeConfig
-
-    vals = dict(s["runtime"])
-    if any(
-        vals.get(k) is None
-        for k in (
-            "track_m",
-            "push_extent_permille",
-            "push_stage_timeout_ms",
-            "start_pose",
-            "level_gravity_mg",
-        )
-    ):
-        raise ValueError(
-            "complete the measured runtime settings and selected start pose first"
-        )
-    if vals.get("drive_only"):
-        raise ValueError("use align for raised-wheel commissioning")
-    return RuntimeConfig(**vals)
-
-
 def calibrate(args):
-    model = fit_ground(_json(args.points))
-    with args.output.open("x", encoding="utf8") as f:
-        json.dump(model.as_dict(), f, ensure_ascii=False, indent=2)
+    from .survey import fit_and_report
+
+    result = fit_and_report(
+        args.points, args.output, report_dir=args.report_dir, image_path=args.image
+    )
     _print(
         {
-            "independent_max_mm": 1000 * model.validation_max_error_m,
-            "independent_rms_mm": 1000 * model.validation_rms_m,
+            "independent_max_mm": result["check_max_mm"],
+            "independent_rms_mm": result["check_rms_mm"],
+            "regions": result["regions"],
         }
     )
 
 
 def preflight(args):
-    from rescue_cboard import CBoard, Capability
+    from rescue_cboard import Capability, CBoard
 
     with CBoard.open_maix() as board:
         info = board.connect()
@@ -96,6 +59,7 @@ def preflight(args):
 
 def camera_session(args):
     from maix import app
+
     from .perception import open_perception, paint_overlay
 
     profile = args.profile
@@ -104,9 +68,26 @@ def camera_session(args):
     if recording:
         cfg.update(backend="lab", lab_thresholds={})
         cfg.pop("model", None)
+    from .perception import validate_vision
+
+    cfg = validate_vision(cfg, mode=args.cmd) or cfg
     # A new directory preserves originals, masks and an unambiguous session split.
     dest = args.output
     dest.mkdir(parents=True, exist_ok=False)
+    (dest / "session.json").write_text(
+        json.dumps(
+            {
+                "mode": args.cmd,
+                "vision": cfg,
+                "profile_sha256": profile_hash(profile),
+                "camera_lag_measured": _json(profile)["vision"].get("camera_lag_ms")
+                is not None,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf8",
+    )
     if recording:
         (dest / "images").mkdir()
         (dest / "labels").mkdir()
@@ -164,163 +145,17 @@ def camera_session(args):
     _print({"saved": saved, "directory": str(dest)})
 
 
-def replay(args):
-    s = _json(args.profile)
-    mission = _mission(s, args.profile)
-    lane = None
-    if s.get("start_lane") is not None:
-        from .start_lane import StartLane
-
-        lane = StartLane(s["runtime"]["start_pose"], **s["start_lane"])
-    count = 0
-    disagreements = 0
-    compared = 0
-    dropped = 0
-    from_runtime = False
-    ended = False
-    with args.trace.open(encoding="utf8") as f:
-        for line in f:
-            row = json.loads(line)
-            event = row.get("event")
-            if ended:
-                raise ValueError("unexpected data after the journal footer")
-            from_runtime |= "session" in row or event == "connected"
-            if event == "end_log":
-                ended = True
-                dropped += row["dropped"]
-            elif event == "delivery_finished":
-                mission.delivery_finished()
-            elif event == "relocated":
-                mission.relocated()
-                if lane:
-                    lane.cancel()
-            elif event == "start_lane_finished" and lane:
-                lane.cancel()
-            elif event in ("decision", "start_lane_decision"):
-                scene = Scene.from_dict(row["scene"])
-                if (scene.width, scene.height) != (
-                    s["vision"]["width"],
-                    s["vision"]["height"],
-                ):
-                    raise ValueError("replay image dimensions differ from calibration")
-                inputs = scene, tuple(row["pose"]), row["now_ms"], row["remaining_ms"]
-                if event == "start_lane_decision":
-                    if lane is None or not lane.active:
-                        raise ValueError(
-                            "missing or inconsistent start lane replay configuration"
-                        )
-                    decision = lane.step(*inputs, row["tilt_deg"])
-                    if decision is None:
-                        raise ValueError(
-                            "start lane replay completed earlier than the trace"
-                        )
-                else:
-                    decision = mission.step(*inputs)
-                intent = asdict(decision)
-                count += 1
-                expected = row.get("intent")
-                if expected is not None:
-                    compared += 1
-                    disagreements += int(intent != expected)
-                if args.decisions:
-                    _print(
-                        {
-                            "frame": scene.frame_id,
-                            "intent": intent,
-                            "phase": str(mission.phase),
-                        }
-                    )
-    if not count:
-        raise ValueError(
-            "no decisions in trace; use a match decision log, not raw camera captures"
-        )
-    _print(
-        {
-            "decisions": count,
-            "compared": compared,
-            "dropped": dropped,
-            "changed_decisions": disagreements,
-            "score": mission.score,
-            "phase": str(mission.phase),
-        }
-    )
-    if args.compare and (
-        disagreements or not compared or dropped or (from_runtime and not ended)
-    ):
-        raise ValueError(
-            "comparison requires expected decisions, matching outputs and a complete runtime journal"
-        )
-
-
-def _match_parts(settings, profile, vision):
-    """Validate a full match configuration without opening the camera, NPU or UART."""
-    from .ax_segment import read_mud
-
-    required = {
-        "vision": ("camera_lag_ms", "model"),
-        "mission": (
-            "team",
-            "field_bounds",
-            "robot_radius_m",
-            "contact_m",
-            "delivery_reach_m",
-        ),
-        "runtime": (
-            "track_m",
-            "start_pose",
-            "level_gravity_mg",
-            "push_extent_permille",
-            "push_stage_timeout_ms",
-        ),
-    }
-    missing = [
-        f"{group}.{key}"
-        for group, keys in required.items()
-        for key in keys
-        if settings.get(group, {}).get(key) is None
-    ]
-    gates = settings.get("mission", {}).get("gates", {})
-    for name in ("red_supply", "red_medical", "blue_supply", "blue_medical"):
-        for key in ("entry", "inward_rad", "width_m", "depth_m", "ramp_m"):
-            if not isinstance(gates.get(name), dict) or gates[name].get(key) is None:
-                missing.append(f"mission.gates.{name}.{key}")
-    if missing:
-        raise ValueError("fill measured settings: " + ", ".join(missing))
-    if (
-        vision["backend"] != "yolo11_seg"
-        or type(vision["camera_lag_ms"]) is not int
-        or vision["camera_lag_ms"] < 0
-    ):
-        raise ValueError(
-            "match requires an AX segmentation model and measured nonnegative input lag in ms"
-        )
-    read_mud(vision["model"])
-    mission = _mission(settings, profile)
-    cfg = _runtime_settings(settings)
-    x, y, _ = cfg.start_pose
-    xmin, ymin, xmax, ymax = mission.cfg.field_bounds
-    if not (xmin < x < xmax and ymin < y < ymax):
-        raise ValueError("drawn starting pose is outside the surveyed playing field")
-    options = {}
-    if settings.get("localization") is not None:
-        from .localizer import LandmarkLocalizer
-
-        options["localizer"] = LandmarkLocalizer.from_dict(
-            settings["localization"], mission.project
-        )
-    if settings.get("start_lane") is not None:
-        from .start_lane import StartLane
-
-        options["start_lane"] = StartLane(cfg.start_pose, **settings["start_lane"])
-    return mission, cfg, options
-
-
 def check_profile(args):
     settings = _json(args.profile)
     vision = _vision(settings, args.profile)
-    mission, cfg, options = _match_parts(settings, args.profile, vision)
+    mission, cfg, options = _match_parts(
+        settings, args.profile, vision, settings.get("mode", "match")
+    )
     _print(
         {
+            "mode": settings.get("mode", "match"),
+            "expected_board_profile_sha256": cfg.expected_profile_sha256,
+            "mount_id": vision.get("mount_id"),
             "team": mission.cfg.team,
             "start_pose": cfg.start_pose,
             "wheel_track_m": cfg.track_m,
@@ -336,15 +171,17 @@ def check_profile(args):
 def live_run(args):
     from maix import app
     from rescue_cboard import CBoard
-    from .perception import open_perception
+
+    from .perception import open_perception, validate_vision
     from .runtime import RuntimeConfig, VisionWorker, run_match
 
     s = _json(args.profile)
     v = _vision(s, args.profile)
     options = {}
-    if args.cmd == "match":
-        mission, cfg, options = _match_parts(s, args.profile, v)
+    if args.cmd in ("match", "rehearse"):
+        mission, cfg, options = _match_parts(s, args.profile, v, args.cmd)
     else:
+        validate_vision(v, mode="align")
         if not 20 < args.track_mm < 400:
             raise ValueError("enter measured wheel track in mm")
         mission = BenchAlign(**s.get("align", {}))
@@ -354,23 +191,49 @@ def live_run(args):
             push_stage_timeout_ms=1000,
             drive_only=True,
         )
+    from .evidence import FrameEvidence
     from .journal import DecisionJournal
+
+    evidence_size = (
+        (v["width"], v["height"]) if args.cmd in ("rehearse", "match") else None
+    )
 
     with (
         DecisionJournal(args.log) as journal,
-        VisionWorker(partial(open_perception, v)) as worker,
+        VisionWorker(
+            partial(open_perception, v, mode=args.cmd), evidence_size=evidence_size
+        ) as worker,
+        FrameEvidence(args.log, journal.write, worker.raw_frames) as evidence,
         CBoard.open_maix() as board,
     ):
+        journal.write(
+            {
+                "event": "run_profile",
+                "source": "board",
+                "mode": args.cmd,
+                "profile_sha256": profile_hash(args.profile),
+                "ground_sha256": profile_hash(args.profile.parent / s["ground"])
+                if "ground" in s
+                else None,
+            }
+        )
         end = run_match(
             board,
             mission,
             worker,
             cfg,
             should_exit=app.need_exit,
-            log=journal.write,
+            log=evidence.record,
             **options,
         )
-    _print({"end": end, "score": mission.score, "trace": str(args.log)})
+    _print(
+        {
+            "end": end,
+            "score": mission.score,
+            "visits": len(getattr(mission, "visits", [])),
+            "trace": str(args.log),
+        }
+    )
 
 
 def main(argv=None):
@@ -393,14 +256,69 @@ def main(argv=None):
     a = sub.add_parser("calibrate")
     a.add_argument("points", type=Path)
     a.add_argument("output", type=Path)
+    a.add_argument("--report-dir", type=Path)
+    a.add_argument("--image", type=Path)
     a.set_defaults(fn=calibrate)
+    from .diagnostics import run_doctor
+    from .round_report import write_report
+    from .survey import point_editor, prepare_field
+
+    a = sub.add_parser(
+        "doctor", help="collect a read-only camera/UART commissioning report"
+    )
+    a.add_argument("profile", type=Path)
+    a.add_argument("--report", required=True, type=Path)
+    a.add_argument("--only", choices=("camera", "uart", "both"), default="both")
+    a.add_argument("--samples", type=int, default=40)
+    a.add_argument("--timeout", type=float, default=30)
+    a.set_defaults(fn=run_doctor)
+    a = sub.add_parser(
+        "bench-wheels", help="signed KEY-gated pulses with wheels raised"
+    )
+    a.add_argument(
+        "--case",
+        choices=(
+            "all",
+            "left-forward",
+            "left-reverse",
+            "right-forward",
+            "right-reverse",
+        ),
+        default="all",
+    )
+    a.add_argument("--speed-mm-s", type=int, default=50)
+    a.add_argument("--pulse-ms", type=int, default=160)
+    a.add_argument("--log", required=True, type=Path)
+
+    def launch_wheel_bench(args):
+        from .wheel_bench import bench_wheels
+
+        bench_wheels(args)
+
+    a.set_defaults(fn=launch_wheel_bench)
+    a = sub.add_parser("ground-pick", help="generate an offline click-to-survey editor")
+    a.add_argument("image", type=Path)
+    a.add_argument("output", type=Path)
+    a.set_defaults(fn=point_editor)
+    a = sub.add_parser(
+        "prepare-field", help="bind measurements to ground map, board profile and model"
+    )
+    a.add_argument("measurements", type=Path)
+    for key in ("ground", "board", "model", "output"):
+        a.add_argument("--" + key, required=True, type=Path)
+    a.set_defaults(fn=prepare_field)
+    a = sub.add_parser("report", help="summarize full rounds to Markdown and JSON")
+    a.add_argument("logs", nargs="+", type=Path)
+    a.add_argument("--referee", type=Path)
+    a.add_argument("--output", required=True, type=Path)
+    a.set_defaults(fn=write_report)
     a = sub.add_parser(
         "check-profile",
         help="check measured match configuration and model files offline",
     )
     a.add_argument("profile", type=Path)
     a.set_defaults(fn=check_profile)
-    for cmd in ("align", "match"):
+    for cmd in ("align", "rehearse", "match"):
         a = sub.add_parser(cmd)
         a.add_argument("profile", type=Path)
         a.add_argument("--log", type=Path, required=True)
