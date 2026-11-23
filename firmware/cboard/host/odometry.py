@@ -100,18 +100,22 @@ class Odometry:
 
     def observe(self, frame):
         """Consume one matching STATUS; stale/foreign frames cannot change the reference pose."""
-        if not self.session or frame.session != self.session:
-            raise ValueError("session mismatch; verify WELCOME before changing odometry reference")
         s = unpack_status(frame)
-        stamp = s["now_ms"]
+        counts = (s["left_counts"], s["right_counts"]) if s["valid"] & 1 else None
+        return self.observe_counts(frame.session, s["now_ms"], counts)
+
+    def observe_counts(self, session, stamp, counts):
+        """Integrate a signed count pair at a board measurement time; None reports a missing pair."""
+        if not self.session or session != self.session:
+            raise ValueError("session mismatch; verify WELCOME before changing odometry reference")
         dt = None if self._stamp is None else (stamp - self._stamp) & U32_MASK
         if dt is not None and (dt == 0 or dt >= 0x80000000):
             return OdomSample("stale", stamp, self.pose)
         self._stamp = stamp
-        if not s["valid"] & 1:
+        if counts is None:
             self._counts = None
             return OdomSample("invalid", stamp, self.pose)
-        current = (s["left_counts"], s["right_counts"])
+        current = counts
         previous, self._counts = self._counts, current
         if previous is None:
             return OdomSample("baseline", stamp, self.pose)

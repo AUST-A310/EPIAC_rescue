@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rescue-cboard"
+version = "1.1.0"
+description = "MaixCAM2 Python interface for the A310 rescue robot C board"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["rescue_cboard"]
+package-dir = {rescue_cboard = "host"}

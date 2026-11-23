@@ -19,6 +19,16 @@ jobs:
           cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Debug
           cmake --build build-host --parallel
           ctest --test-dir build-host --output-on-failure
+      - name: Package and import the camera SDK
+        run: |
+          python3 -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/rescue-sdk" .
+          python3 -m pip install --no-index --no-deps --target "$RUNNER_TEMP/sdk-import" "$RUNNER_TEMP"/rescue-sdk/*.whl
+          PYTHONPATH="$RUNNER_TEMP/sdk-import" python3 -c "import runpy; runpy.run_path('examples/maix_preflight.py'); runpy.run_path('examples/match_io.py')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rescue-cboard-maix-sdk
+          path: ${{ runner.temp }}/rescue-sdk/*.whl
+          if-no-files-found: error
       - name: Install Cortex-M toolchain
         run: |
           sudo apt-get update -qq

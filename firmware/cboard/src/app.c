@@ -3,7 +3,13 @@
 #include <math.h>
 #include <string.h>
 
-enum { CONTROL_MS = 10, MAX_LEASE_MS = 150, MATCH_MS = 180000, IMU_MAX_AGE_MS = 70 };
+enum {
+    CONTROL_MS = 10,
+    STATUS_MS = 40,
+    MAX_LEASE_MS = 150,
+    MATCH_MS = 180000,
+    IMU_MAX_AGE_MS = 70
+};
 
 static bool battery_configured(const battery_cal_t *b)
 {
@@ -133,8 +139,9 @@ void app_init(rescue_app_t *a, const app_config_t *c)
 static uint32_t capabilities(const rescue_app_t *a)
 {
     const devices_config_t *d = &a->cfg->devices;
-    return 1u | (a->cfg->board.driver == BOARD_TB6612 ? 2u : 4u) | (a->gyro_seen ? 8u : 0) |
-           (a->accel_seen ? 16u : 0) | (battery_configured(&a->cfg->battery) ? 32u : 0) |
+    return RL_CAP_CONTROL_FEEDBACK | 1u | (a->cfg->board.driver == BOARD_TB6612 ? 2u : 4u) |
+           (a->gyro_seen ? 8u : 0) | (a->accel_seen ? 16u : 0) |
+           (battery_configured(&a->cfg->battery) ? 32u : 0) |
            (d->ads_enabled && d->adc_cal[0].units_per_kcount && d->adc_cal[1].units_per_kcount
                 ? 64u
                 : 0) |
@@ -155,7 +162,7 @@ static void transmit(rescue_app_t *a, const rl_frame_t *f)
         ++a->tx_drops;
 }
 
-static void send_status(rescue_app_t *a, uint32_t now, uint16_t seq)
+static void send_status(rescue_app_t *a, uint32_t now, uint16_t seq, uint8_t type)
 {
     const devices_t *d = &a->devices;
     rl_status_t s = {.now_ms = now,
@@ -213,6 +220,7 @@ static void send_status(rescue_app_t *a, uint32_t now, uint16_t seq)
     }
     rl_frame_t out = {.session = a->session, .seq = seq};
     rl_pack_status(&out, &s);
+    out.type = type; /* 0x83 periodic/legacy; 0x8a can only be a strict query reply. */
     transmit(a, &out);
 }
 
@@ -293,6 +301,120 @@ static bool pusher_stowed(const rescue_app_t *a, uint32_t now)
     return devices_is_stowed(&a->devices, board_home_active(), now);
 }
 
+/** Physical profile as loaded on this board; skip conversion of invalid floating-point
+ * profiles (including NaN and infinity). Distances and acceleration have micrometre resolution. */
+static void send_profile(rescue_app_t *a, uint16_t seq)
+{
+    const app_config_t *cfg = a->cfg;
+    const devices_config_t *d = &cfg->devices;
+    rl_frame_t out = {
+        .type = RL_PROFILE, .session = a->session, .seq = seq, .len = RL_PROFILE_BYTES};
+    uint8_t *p = out.payload;
+    const bool valid = !(a->faults & FAULT_CONFIG);
+    if (valid) {
+        rl_put_u16(p, cfg->drive.max_mm_s);
+        rl_put_u16(p + 2, cfg->drive.max_permille);
+        rl_put_u32(p + 4, (uint32_t)lroundf(cfg->drive.accel_mm_s2 * 1000.0f));
+        rl_put_u32(p + 8, (uint32_t)lroundf(cfg->drive.circumference_mm[0] * 1000.0f));
+        rl_put_u32(p + 12, (uint32_t)lroundf(cfg->drive.circumference_mm[1] * 1000.0f));
+        rl_put_u32(p + 16, cfg->drive.counts_per_turn[0]);
+        rl_put_u32(p + 20, cfg->drive.counts_per_turn[1]);
+        if (d->servo_enabled && !d->servo_observe_only) {
+            rl_put_u16(p + 24, d->home_ticks);
+            rl_put_u16(p + 26, d->end_ticks);
+            rl_put_u16(p + 28, d->tolerance_ticks);
+            p[40] |= RL_P_STROKE;
+        }
+        rl_put_u16(p + 30, cfg->battery.cutoff_mv);
+        p[40] |= RL_P_VALID;
+    }
+    rl_put_u32(p + 32, MATCH_MS);
+    rl_put_u16(p + 36, CONTROL_MS);
+    rl_put_u16(p + 38, STATUS_MS);
+    if (d->servo_enabled)
+        p[40] |= RL_P_SERVO;
+    if (d->servo_observe_only)
+        p[40] |= RL_P_OBSERVE_ONLY;
+    transmit(a, &out);
+}
+
+/** A query-only snapshot. Publish each sample together with its acquisition time. While a
+ * target is held, only its first successful request identifies the operation; renewals keep
+ * that sequence. Fresh switches/position must still confirm a HOLD before reporting arrival. */
+static void send_feedback(rescue_app_t *a, uint32_t now, uint16_t seq)
+{
+    const devices_t *d = &a->devices;
+    rl_frame_t out = {
+        .type = RL_FEEDBACK, .session = a->session, .seq = seq, .len = RL_FEEDBACK_BYTES};
+    uint8_t *p = out.payload;
+    uint16_t flags = 0;
+    rl_put_u32(p, now);
+    if (a->drive.measured) {
+        flags |= RL_F_ENCODERS;
+        rl_put_u32(p + 4, a->drive.last_ms);
+        rl_put_u32(p + 34, a->drive.accumulated[0]);
+        rl_put_u32(p + 38, a->drive.accumulated[1]);
+        rl_put_i16(p + 42, as_i16(a->drive.speed[0]));
+        rl_put_i16(p + 44, as_i16(a->drive.speed[1]));
+    }
+    if (a->gyro_seen && a->gyro_samples == 100 && now - a->gyro_ms <= IMU_MAX_AGE_MS) {
+        flags |= RL_F_GYRO;
+        rl_put_u32(p + 8, a->gyro_ms);
+        rl_put_i16(p + 46, as_i16(a->gyro_z * 1000.0f));
+    }
+    if (a->accel_seen && now - a->accel_ms <= IMU_MAX_AGE_MS) {
+        flags |= RL_F_ACCEL;
+        rl_put_u32(p + 12, a->accel_ms);
+        for (unsigned i = 0; i < 3; ++i)
+            rl_put_i16(p + 48 + 2 * i, as_i16(a->accel[i] * 101.97162f));
+    }
+    if (a->seq_seen) {
+        flags |= RL_F_LAST_ACTION;
+        rl_put_u16(p + 18, a->last_seq);
+        p[20] = a->last_action_kind;
+    }
+    rl_put_i16(p + 21, a->drive.requested[0]);
+    rl_put_i16(p + 23, a->drive.requested[1]);
+    const bool wheel_lease =
+        a->state == MATCH_RUNNING && rl_deadline_valid(now, a->wheels_until, MAX_LEASE_MS);
+    if (wheel_lease) {
+        flags |= RL_F_WHEEL_LEASE;
+        rl_put_u16(p + 30, (uint16_t)(a->wheels_until - now));
+    }
+    const bool home_now = a->cfg->devices.servo_enabled && board_home_active();
+    const bool stowed = a->cfg->devices.servo_enabled && devices_is_stowed(d, home_now, now);
+    if (stowed)
+        flags |= RL_F_STOWED;
+    if (wheel_lease && !a->faults && !a->push_active && (!a->cfg->devices.servo_enabled || stowed))
+        flags |= RL_F_CAN_DRIVE;
+    if (d->homed)
+        flags |= RL_F_HOMED;
+    if (d->torque_off_confirmed && now - d->torque_checked_ms <= 300)
+        flags |= RL_F_TORQUE_OFF;
+    const bool position_ok =
+        d->feedback.valid && now - d->feedback.status_ms <= 100 && d->feedback.position_ticks >= 0;
+    if (position_ok) {
+        flags |= RL_F_PUSH_POSITION;
+        rl_put_u32(p + 54, d->feedback.status_ms);
+        rl_put_u16(p + 58, (uint16_t)d->feedback.position_ticks);
+    }
+    if (a->push_active && rl_deadline_valid(now, a->push_until, MAX_LEASE_MS)) {
+        flags |= RL_F_PUSH_LEASE;
+        p[25] = a->push_action;
+        rl_put_u16(p + 26, a->push_position);
+        rl_put_u16(p + 28, a->push_started_seq);
+        rl_put_u16(p + 32, (uint16_t)(a->push_until - now));
+        const int error = (int)d->feedback.position_ticks - d->goal;
+        const int tol = d->config.tolerance_ticks;
+        if (d->state == DEV_HOLD && d->fault == DEV_OK && d->homed && position_ok &&
+            error >= -tol && error <= tol &&
+            (d->goal != d->config.home_ticks || (d->home_stable && home_now)))
+            flags |= RL_F_AT_TARGET;
+    }
+    rl_put_u16(p + 16, flags);
+    transmit(a, &out);
+}
+
 static void ack(rescue_app_t *a, const rl_frame_t *f, enum rl_result code)
 {
     rl_frame_t reply = {.type = RL_ACK,
@@ -364,6 +486,7 @@ static enum rl_result motion_request(rescue_app_t *a, const rl_frame_t *f, uint3
                 if (!devices_command(&a->devices, op == RL_HOME ? DEV_HOME : DEV_POSITION, extent,
                                      now))
                     return a->devices.fault ? RL_FAULT : RL_STATE;
+                a->push_started_seq = f->seq;
             }
             a->push_active = true;
             a->push_until = f->deadline_ms;
@@ -373,6 +496,7 @@ static enum rl_result motion_request(rescue_app_t *a, const rl_frame_t *f, uint3
     }
     a->seq_seen = true;
     a->last_seq = f->seq;
+    a->last_action_kind = f->type;
     return RL_OK;
 }
 
@@ -431,13 +555,19 @@ static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
         return;
     }
     if (f->type == RL_STATE_QUERY)
-        send_status(a, now, f->seq);
+        send_status(a, now, f->seq, RL_STATUS);
+    else if (f->type == RL_STATUS_QUERY)
+        send_status(a, now, f->seq, RL_STATUS_REPLY);
     else if (f->type == RL_DIAG_QUERY)
         send_diag(a, f->seq);
     else if (f->type == RL_DEVICE_QUERY)
         send_device(a, now, f->seq);
     else if (f->type == RL_AUX_QUERY)
         send_aux(a, now, f->seq);
+    else if (f->type == RL_PROFILE_QUERY)
+        send_profile(a, f->seq);
+    else if (f->type == RL_FEEDBACK_QUERY)
+        send_feedback(a, now, f->seq);
     else if (f->type == RL_SYNC) {
         rl_frame_t out = {.type = RL_SYNC_REPLY, .session = a->session, .seq = f->seq, .len = 12};
         memcpy(out.payload, f->payload, 4);
@@ -593,9 +723,9 @@ void app_poll(rescue_app_t *a)
     interlock(a, now);
     devices_step(&a->devices, now, board_home_active(),
                  (a->state == MATCH_RUNNING || a->state == MATCH_SETUP) && a->push_active);
-    if (a->session && now - a->last_status >= 40) {
+    if (a->session && now - a->last_status >= STATUS_MS) {
         a->last_status = now;
-        send_status(a, now, a->telemetry_seq++);
+        send_status(a, now, a->telemetry_seq++, RL_STATUS);
     }
     board_led(a->faults != 0, a->state == MATCH_RUNNING || a->state == MATCH_READY,
               a->state == MATCH_LOCKED || a->state == MATCH_SETUP);

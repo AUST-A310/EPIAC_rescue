@@ -22,6 +22,10 @@ enum rl_message {
     RL_DIAG_QUERY = 0x04,
     RL_AUX_QUERY = 0x05,
     RL_DEVICE_QUERY = 0x06,
+    RL_PROFILE_QUERY = 0x07,
+    RL_FEEDBACK_QUERY = 0x08,
+    RL_STATUS_QUERY =
+        0x09, /**< Strict query; RL_STATE_QUERY is the original broadcast-shaped query. */
     RL_WHEELS = 0x10,
     RL_PUSH = 0x11,
     RL_STOP = 0x12,
@@ -31,7 +35,34 @@ enum rl_message {
     RL_ACK = 0x84,
     RL_DIAG = 0x85,
     RL_AUX = 0x86,
-    RL_DEVICE = 0x87
+    RL_DEVICE = 0x87,
+    RL_PROFILE = 0x88,
+    RL_FEEDBACK = 0x89,
+    RL_STATUS_REPLY = 0x8a
+};
+
+/** Extended queries require this WELCOME bit; their replies always echo the query sequence.
+ * Lengths and offsets are identical on all hosts and do not depend on struct padding. */
+enum { RL_CAP_CONTROL_FEEDBACK = 1u << 11, RL_PROFILE_BYTES = 41, RL_FEEDBACK_BYTES = 60 };
+enum rl_profile_flags {
+    RL_P_VALID = 1u << 0,
+    RL_P_SERVO = 1u << 1,
+    RL_P_STROKE = 1u << 2,
+    RL_P_OBSERVE_ONLY = 1u << 3
+};
+enum rl_feedback_flags {
+    RL_F_ENCODERS = 1u << 0,
+    RL_F_GYRO = 1u << 1,
+    RL_F_ACCEL = 1u << 2,
+    RL_F_LAST_ACTION = 1u << 3,
+    RL_F_WHEEL_LEASE = 1u << 4,
+    RL_F_PUSH_LEASE = 1u << 5,
+    RL_F_STOWED = 1u << 6,
+    RL_F_HOMED = 1u << 7,
+    RL_F_TORQUE_OFF = 1u << 8,
+    RL_F_AT_TARGET = 1u << 9,
+    RL_F_CAN_DRIVE = 1u << 10,
+    RL_F_PUSH_POSITION = 1u << 11
 };
 
 enum rl_result {

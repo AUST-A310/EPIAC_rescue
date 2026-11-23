@@ -58,6 +58,9 @@ bool rl_shape_valid(const rl_frame_t *f)
     case RL_DIAG_QUERY:
     case RL_AUX_QUERY:
     case RL_DEVICE_QUERY:
+    case RL_PROFILE_QUERY:
+    case RL_FEEDBACK_QUERY:
+    case RL_STATUS_QUERY:
     case RL_STOP:
         return f->len == 0u;
     case RL_PUSH:
@@ -67,6 +70,7 @@ bool rl_shape_valid(const rl_frame_t *f)
     case RL_SYNC_REPLY:
         return f->len == 12u;
     case RL_STATUS:
+    case RL_STATUS_REPLY:
         return f->len == 53u;
     case RL_ACK:
         return f->len == 2u;
@@ -76,6 +80,10 @@ bool rl_shape_valid(const rl_frame_t *f)
         return f->len == 22u;
     case RL_DEVICE:
         return f->len == 20u;
+    case RL_PROFILE:
+        return f->len == RL_PROFILE_BYTES;
+    case RL_FEEDBACK:
+        return f->len == RL_FEEDBACK_BYTES;
     default:
         return false;
     }

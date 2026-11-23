@@ -10,6 +10,8 @@
 
 [固件、构建与接口索引](firmware/cboard/README.md) · [实车引脚表](firmware/cboard/docs/board.md) · [Maix 双向协议](firmware/cboard/docs/protocol.md) · [上板与赛前检查](firmware/cboard/docs/commissioning.md)
 
+视觉组可直接导入 Python 包 `rescue_cboard`。从[MaixCAM2 调用 C 板的完整 API](firmware/cboard/docs/maix-api.md)查运动与推杆方法、反馈类型和异常，从[只读上电示例](firmware/cboard/examples/maix_preflight.py)开始联调。
+
 现车沿用 TB6612 接线。按实测车头，左轮为 B/E2/TIM8，右轮为 A/E1/TIM1。新固件支持该映射及规划中的双 DRV8874，另提供 STS3215 推杆、原点开关和 ADS1015 采样接口。默认镜像用于禁能诊断。
 
 ## 设计与验证

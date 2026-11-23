@@ -82,11 +82,56 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(rl.DIAG_LAYOUT.size, 36)
         self.assertEqual(rl.unpack_diag(rl.Frame(rl.DIAG, 1, 1, 0, bytes(36)))["homed"], 0)
 
+    def test_compiled_board_camera_extension(self):
+        app = Path(self.tmp.name) / "camera_fixture"
+        files = ("tests/test_app.c", "src/app.c", "src/control.c", "src/devices.c", "src/link.c")
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", str(ROOT / "include"), *(str(ROOT / f) for f in files),
+                        "-lm", "-o", str(app)], check=True)
+        output = subprocess.run([str(app), "--camera-fixture"], check=True, capture_output=True)
+        profile, feedback = rl.Decoder().feed(output.stdout)
+        self.assertEqual((profile.kind, profile.seq, feedback.kind, feedback.seq),
+                         (rl.PROFILE, 55, rl.FEEDBACK, 404))
+        self.assertEqual(profile.session, feedback.session)
+        self.assertNotEqual(profile.session, 0)
+        config = rl.unpack_profile(profile)
+        self.assertEqual(config["accel_um_s2"], 350000)
+        self.assertEqual(config["left_circumference_um"], 188500)
+        self.assertEqual(config["right_counts_per_turn"], 56000)
+        self.assertEqual(config["flags"], 1)
+        motion = rl.unpack_feedback(feedback)
+        self.assertEqual((motion["requested_left_mm_s"], motion["requested_right_mm_s"]), (-25, 40))
+        self.assertEqual((motion["left_counts"], motion["right_counts"]), (-100, 50))
+        self.assertEqual((motion["last_action_kind"], motion["last_action_seq"]),
+                         (rl.WHEELS, 0xabcd))
+        self.assertEqual(motion["wheel_lease_ms"], 88)
+        self.assertLess((motion["now_ms"] - motion["encoder_ms"]) & rl.U32_MASK, 10)
+        self.assertEqual(motion["gyro_ms"], motion["accel_ms"])
+        self.assertAlmostEqual(motion["accel_z_mg"], 1000, delta=1)
+        self.assertEqual(motion["flags"], 0x41f)
+
+    def test_extension_is_negotiated(self):
+        client = rl.Client()
+        for capabilities in (0, rl.CAP_CONTROL_FEEDBACK):
+            request, = rl.Decoder().feed(client.hello())
+            client.accept_welcome(rl.Frame(rl.WELCOME, 17, request.seq, 0,
+                                           request.payload + struct.pack("<IH", capabilities, 150)))
+            for method, kind in ((client.query_profile, rl.PROFILE_QUERY),
+                                 (client.query_feedback, rl.FEEDBACK_QUERY),
+                                 (client.query_status_reply, rl.STATUS_QUERY)):
+                if capabilities:
+                    query, = rl.Decoder().feed(method())
+                    self.assertEqual((query.kind, query.session, query.deadline_ms), (kind, 17, 0))
+                else:
+                    with self.assertRaises(ValueError):
+                        method()
+
     def test_bench_probe_requests_no_motion(self):
         class Port:
             def __init__(self):
                 self.queue = bytearray()
                 self.requests = []
+                self.caps = 5
 
             @property
             def in_waiting(self):
@@ -101,11 +146,20 @@ class LinkTest(unittest.TestCase):
                 req, = rl.Decoder().feed(data)
                 self.requests.append(req.kind)
                 if req.kind == rl.HELLO:
-                    kind, body = rl.WELCOME, req.payload + struct.pack("<IH", 5, 150)
+                    kind, body = rl.WELCOME, req.payload + struct.pack("<IH", self.caps, 150)
                 elif req.kind == rl.SYNC:
                     kind, body = rl.SYNC_REPLY, req.payload + struct.pack("<II", 120, 120)
                 elif req.kind == rl.STATE_QUERY:
                     kind, body = rl.STATUS, bytes(53)
+                elif req.kind == rl.STATUS_QUERY:
+                    # Old broadcast queued earlier, but sharing the request's sequence.
+                    old = rl.Frame(rl.STATUS, 0x1234, req.seq, 0, struct.pack("<I", 5) + bytes(49))
+                    self.queue.extend(rl.encode(old))
+                    kind, body = rl.STATUS_REPLY, struct.pack("<I", 20) + bytes(49)
+                elif req.kind == rl.PROFILE_QUERY:
+                    kind, body = rl.PROFILE, bytes(rl.PROFILE_LAYOUT.size)
+                elif req.kind == rl.FEEDBACK_QUERY:
+                    kind, body = rl.FEEDBACK, bytes(rl.FEEDBACK_LAYOUT.size)
                 elif req.kind == rl.DEVICE_QUERY:
                     kind, body = rl.DEVICE, rl.DEVICE_LAYOUT.pack(1, 2, 3, 4, 0x0f, -10, 60, 22, 10, -42)
                 elif req.kind == rl.AUX_QUERY:
@@ -124,6 +178,13 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(report["bad_blocks"], 0)
         self.assertEqual(report["device"]["raw_current"], -42)
         self.assertEqual(report["device"]["load_permille"], -10)
+        upgraded = Port()
+        upgraded.caps |= rl.CAP_CONTROL_FEEDBACK
+        current = rl.probe_port(upgraded)
+        self.assertEqual(current["status"]["now_ms"], 20)
+        self.assertEqual(upgraded.requests, [rl.HELLO, rl.SYNC, rl.STATUS_QUERY, rl.DIAG_QUERY,
+                                            rl.AUX_QUERY, rl.DEVICE_QUERY, rl.PROFILE_QUERY,
+                                            rl.FEEDBACK_QUERY])
 
     def test_session_sync_and_image_age(self):
         c = rl.Client()

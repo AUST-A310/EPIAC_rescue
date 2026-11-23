@@ -11,11 +11,17 @@ from dataclasses import dataclass
 
 VERSION = 1
 HELLO, SYNC, STATE_QUERY, DIAG_QUERY, AUX_QUERY, DEVICE_QUERY = 1, 2, 3, 4, 5, 6
+PROFILE_QUERY, FEEDBACK_QUERY = 0x07, 0x08
+PROFILE, FEEDBACK = 0x88, 0x89
+STATUS_QUERY, STATUS_REPLY = 0x09, 0x8a
+CAP_CONTROL_FEEDBACK = 1 << 11
 WHEELS, PUSH, STOP = 0x10, 0x11, 0x12
 WELCOME, SYNC_REPLY, STATUS, ACK, DIAG, AUX, DEVICE = 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87
 RELEASE, HOME, POSITION = 0, 1, 2
-LENGTHS = {HELLO: 4, SYNC: 4, STATE_QUERY: 0, DIAG_QUERY: 0, AUX_QUERY: 0, DEVICE_QUERY: 0, DIAG: 36, AUX: 22, DEVICE: 20, WHEELS: 4, PUSH: 3, STOP: 0,
-           WELCOME: 10, SYNC_REPLY: 12, STATUS: 53, ACK: 2}
+LENGTHS = {HELLO: 4, SYNC: 4, STATE_QUERY: 0, DIAG_QUERY: 0, AUX_QUERY: 0, DEVICE_QUERY: 0,
+           PROFILE_QUERY: 0, FEEDBACK_QUERY: 0, STATUS_QUERY: 0, WHEELS: 4, PUSH: 3, STOP: 0,
+           WELCOME: 10, SYNC_REPLY: 12, STATUS: 53, ACK: 2, DIAG: 36, AUX: 22, DEVICE: 20,
+           PROFILE: 41, FEEDBACK: 60, STATUS_REPLY: 53}
 HEADER = struct.Struct("<BBIHIB")
 STATUS_LAYOUT = struct.Struct("<IIIHBBiihhhhhhHHHHhBBhhB")
 STATUS_FIELDS = ("now_ms", "elapsed_ms", "faults", "valid", "match_state", "push_state",
@@ -34,6 +40,18 @@ AUX_FIELDS = ("now_ms", "valid", "gyro_x_mrad_s", "gyro_y_mrad_s", "gyro_z_mrad_
 DEVICE_LAYOUT = struct.Struct("<IIHBBhBBHh")
 DEVICE_FIELDS = ("now_ms", "servo_uart_errors", "model", "mode", "flags", "load_permille",
                  "voltage_decivolts", "temperature_c", "feedback_age_ms", "raw_current")
+PROFILE_LAYOUT = struct.Struct("<HHIIIIIHHHHIHHB")
+PROFILE_FIELDS = ("max_wheel_mm_s", "max_pwm_permille", "accel_um_s2", "left_circumference_um",
+                  "right_circumference_um", "left_counts_per_turn", "right_counts_per_turn",
+                  "home_ticks", "end_ticks", "tolerance_ticks", "cutoff_mv", "match_duration_ms",
+                  "control_period_ms", "status_period_ms", "flags")
+FEEDBACK_LAYOUT = struct.Struct("<IIIIHHBhhBHHHHiihhhhhhIH")
+FEEDBACK_FIELDS = ("now_ms", "encoder_ms", "gyro_ms", "accel_ms", "flags", "last_action_seq",
+                   "last_action_kind", "requested_left_mm_s", "requested_right_mm_s",
+                   "push_action", "push_extent_permille", "push_started_seq", "wheel_lease_ms",
+                   "push_lease_ms", "left_counts", "right_counts", "left_mm_s", "right_mm_s",
+                   "gyro_z_mrad_s", "accel_x_mg", "accel_y_mg", "accel_z_mg",
+                   "push_feedback_ms", "push_position_ticks")
 MAX_BLOCK = HEADER.size + 64 + 2 + 1
 U32_MASK = (1 << 32) - 1
 
@@ -123,7 +141,7 @@ class Decoder:
 
 def unpack_status(frame):
     """Return raw integer wire values. Consult 'valid' before using sensor fields."""
-    if frame.kind != STATUS or len(frame.payload) != STATUS_LAYOUT.size:
+    if frame.kind not in (STATUS, STATUS_REPLY) or len(frame.payload) != STATUS_LAYOUT.size:
         raise ValueError("expected STATUS")
     return dict(zip(STATUS_FIELDS, STATUS_LAYOUT.unpack(frame.payload)))
 
@@ -150,6 +168,19 @@ def unpack_device(frame):
     if frame.kind != DEVICE or len(frame.payload) != DEVICE_LAYOUT.size:
         raise ValueError("expected DEVICE")
     return dict(zip(DEVICE_FIELDS, DEVICE_LAYOUT.unpack(frame.payload)))
+
+def unpack_profile(frame):
+    """Decode board configuration and units. Servo endpoints require PROFILE flag bit 2."""
+    if frame.kind != PROFILE or len(frame.payload) != PROFILE_LAYOUT.size:
+        raise ValueError("expected PROFILE")
+    return dict(zip(PROFILE_FIELDS, PROFILE_LAYOUT.unpack(frame.payload)))
+
+
+def unpack_feedback(frame):
+    """Decode an on-demand snapshot; board timestamps and action fields require their flags."""
+    if frame.kind != FEEDBACK or len(frame.payload) != FEEDBACK_LAYOUT.size:
+        raise ValueError("expected FEEDBACK")
+    return dict(zip(FEEDBACK_FIELDS, FEEDBACK_LAYOUT.unpack(frame.payload)))
 
 
 def monotonic_ms():
@@ -273,6 +304,24 @@ class Client:
         self._connected()
         return encode(self._frame(DEVICE_QUERY))
 
+    def _extended_query(self, kind):
+        self._connected()
+        if not self.capabilities & CAP_CONTROL_FEEDBACK:
+            raise ValueError("board does not advertise control-feedback queries")
+        return encode(self._frame(kind))
+
+    def query_profile(self):
+        """Query actual compiled board limits, calibration and timing constants."""
+        return self._extended_query(PROFILE_QUERY)
+
+    def query_feedback(self):
+        """Query a strictly correlated feedback snapshot, timestamps and active leases."""
+        return self._extended_query(FEEDBACK_QUERY)
+
+    def query_status_reply(self):
+        """Request a STATUS_REPLY (0x8a), distinguishable from any unsolicited STATUS (0x83)."""
+        return self._extended_query(STATUS_QUERY)
+
 
 def probe_port(port):
     """Run a bench handshake, clock probe and sensor queries on an open PySerial-style port.
@@ -301,13 +350,21 @@ def probe_port(port):
     client.accept_welcome(exchange(client.hello(), WELCOME))
     reply = exchange(client.sync(monotonic_ms()), SYNC_REPLY)
     client.accept_sync(reply, monotonic_ms())
-    status = unpack_status(exchange(client.query(), STATUS))
+    if client.capabilities & CAP_CONTROL_FEEDBACK:
+        status = unpack_status(exchange(client.query_status_reply(), STATUS_REPLY))
+    else:
+        status = unpack_status(exchange(client.query(), STATUS))
     diag = unpack_diag(exchange(client.query(diagnostics=True), DIAG))
     aux = unpack_aux(exchange(client.query_aux(), AUX))
     device = unpack_device(exchange(client.query_device(), DEVICE))
-    return dict(session=client.session, capabilities=client.capabilities,
-                max_lease_ms=client.max_lease_ms, status=status, diagnostics=diag, auxiliary=aux, device=device,
-                bad_blocks=decoder.bad_blocks)
+    report = dict(session=client.session, capabilities=client.capabilities,
+                  max_lease_ms=client.max_lease_ms, status=status, diagnostics=diag,
+                  auxiliary=aux, device=device)
+    if client.capabilities & CAP_CONTROL_FEEDBACK:
+        report["profile"] = unpack_profile(exchange(client.query_profile(), PROFILE))
+        report["feedback"] = unpack_feedback(exchange(client.query_feedback(), FEEDBACK))
+    report["bad_blocks"] = decoder.bad_blocks
+    return report
 
 
 def main():
@@ -326,7 +383,7 @@ def main():
     def report(frame):
         fields = dict(type=frame.kind, session=frame.session, seq=frame.seq,
                       deadline_ms=frame.deadline_ms, payload_hex=frame.payload.hex())
-        if frame.kind == STATUS:
+        if frame.kind in (STATUS, STATUS_REPLY):
             fields["status"] = unpack_status(frame)
         elif frame.kind == DIAG:
             fields["diag"] = unpack_diag(frame)
@@ -334,6 +391,10 @@ def main():
             fields["aux"] = unpack_aux(frame)
         elif frame.kind == DEVICE:
             fields["device"] = unpack_device(frame)
+        elif frame.kind == PROFILE:
+            fields["profile"] = unpack_profile(frame)
+        elif frame.kind == FEEDBACK:
+            fields["feedback"] = unpack_feedback(frame)
         print(json.dumps(fields))
 
     if args.command == "decode":

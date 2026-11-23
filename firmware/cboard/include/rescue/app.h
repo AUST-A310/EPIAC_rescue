@@ -47,7 +47,8 @@ typedef struct {
         battery_ms;
     uint32_t bad_frames, tx_drops, last_uart_errors, last_servo_errors;
     uint16_t last_seq, telemetry_seq, battery_raw, battery_mv, gyro_samples, push_position;
-    uint8_t push_action;
+    uint16_t push_started_seq; /**< First accepted HOME/POSITION in the current target lease. */
+    uint8_t push_action, last_action_kind;
     bool seq_seen, key_raw, key_stable, released, key_armed, push_active;
     bool gyro_seen, accel_seen, battery_raw_valid, battery_valid;
     float gyro_bias, gyro_sum, gyro_z, gyro_raw[3], accel[3];
