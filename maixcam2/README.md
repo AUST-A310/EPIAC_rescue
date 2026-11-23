@@ -1,6 +1,6 @@
 # MaixCAM2 智能救援上位机
 
-相机负责分割、决定推哪一件、计算底盘速度和确认落区。大疆 C 板负责轮速闭环、执行器位置与原点、命令超时和实体 KEY。两板使用同一时基下的图像时间戳；每帧只授权一个短时动作。相机没看到新证据时，轮子停下。目前只有底盘和相机，第一次联调以架空轮对准一个真实绿块为终点。
+相机负责分割、决定推哪一件、计算底盘速度和确认落区。大疆 C 板负责轮速闭环、执行器位置与原点、命令超时和实体 KEY。两板使用同一时基下的图像时间戳；每帧只授权一个短时动作。相机没看到新证据时，轮子停下。现有底盘和相机可先完成架空轮检，再在标准场地做 180 秒无接触访问。明天按[整车联调手册](docs/field-day.md)逐步验收，从记录第一张原图到带回整场决策日志。
 
 ## 安装到相机
 
@@ -26,14 +26,15 @@ python3 main.py
 | 2 · 握手 | TB6612 的 VM 保持断开。C 板运行本仓库二进制协议固件，接通 C 板和相机电源，执行下面的 `probe`。 | 收到 WELCOME、STATUS，并在扩展控制协议下读到 PROFILE、FEEDBACK。旧工程的串口文本或独立台架固件需先换为仓库配套镜像。 |
 | 3 · 采图 | 在镜头最终安装位置放真实绿块。分别采近处、远处、强反光和空场图。 | 原图及帧号写入新目录，画面能分辨绿块接地边。 |
 | 4 · 调色 | 从原图中选绿块内部 ROI，计算 LAB 范围并写入 `config/bench.json` 的 `vision.lab_thresholds.green`。执行 `observe`。 | 左、中、右放置时，轮廓分别出现在对应位置；移走后消失。示例阈值只作初次观察。 |
-| 5 · 架空对准 | 使用本仓库 `tb6612_raised.h` 轮检配置，量左右轮接地中心之间的距离。固定车身、两轮悬空，接通驱动电源，启动 `align`。C 板 READY 后短按并松开实体 KEY。 | 绿块在右时给向右原地转向，在左时反向；居中、丢失或同时出现两块时归零。首次观察至少三帧。再按 KEY 终止本轮。 |
+| 5 · 架空对准 | 使用本仓库 `tb6612_raised.h` 轮检配置，量左右轮接地中心之间的距离。在 bench 配置副本中填写实测相机输入延迟。固定车身、两轮悬空，接通驱动电源，启动 `align`。C 板 READY 后短按并松开实体 KEY。 | 绿块在右时给向右原地转向，在左时反向；居中、丢失或同时出现两块时归零。首次观察至少三帧。再按 KEY 终止本轮。 |
 
 ```sh
 python3 main.py probe
 python3 main.py capture config/bench.json sessions/day1-green --count 100 --interval-ms 250 --display
 python3 main.py observe config/bench.json runs/green-check --count 150 --save-overlays --display
 # 将实测轮距作为参数值，例如在终端输入 TRACK_MM=实测毫米数 后执行
-python3 main.py align config/bench.json --track-mm "$TRACK_MM" --log runs/align-01.jsonl
+# config/bench-measured.json 为填入实测 camera_lag_ms 的本车副本
+python3 main.py align config/bench-measured.json --track-mm "$TRACK_MM" --log runs/align-01.jsonl
 ```
 
 `probe` 适用于赛前调试。它会建立新会话，运行中不要同时打开第二个进程占用串口。采图、调色和预览可以在相机单独供电时做。若握手成功但不能启动，先读 PROFILE 的运动许可，再看 STATUS 的准备状态、故障位和 IMU 静止校零。GitHub 的 C 板工作流提供 `cboard-tb6612-raised` 架空固件制品和校验和。驱动使能、方向和实轮停车距离在架空试验后单独确认。[相机采集与调色命令](docs/models.md) · [C 板镜像、接线与联调](https://github.com/AUST-A310/EPIAC_rescue/tree/main/firmware/cboard)
@@ -41,8 +42,8 @@ python3 main.py align config/bench.json --track-mm "$TRACK_MM" --log runs/align-
 ## 从训练到比赛
 
 1. 采集多个完整场次，用十类实例多边形标注物资、危险品、两方目标半区、对手与可通行地面。分开训练、验证、最终测试场次。三根出发减速带在证实可通行的部位也要标注；地面遮挡处留空。训练从 YOLO11n-seg 结构随机初始化。选定权重后，按五输出 ONNX → Pulsar2 AX620E → 两个 AXMODEL + 一个 MUD 的顺序部署。[标注表、训练和转换命令](docs/models.md)
-2. 将实测图像点填入 `config/ground-points.template.json` 的副本，固定图像宽高。每行是 `[u_px,v_px,前向米,左向米]`，原点为两轮轴线中点的地面投影。使用至少 4 个不共线拟合点和 2 个独立检查点，覆盖要使用的地面。将标定结果保存到比赛配置所指的文件。
-3. 复制 `config/match.template.json` 为 `config/match.json`。填队色、抽签起始位姿 `[场地x米,y米,朝向弧度]`、四个半区的沿口、搜索点、车体扫掠半径、接触距离、可达推程、轮距、推送行程千分比及分阶段超时。实际相机延迟、水平放置的三轴重力读数必须测量；将投影误差限与本车过沿余量对照。应用先校验配置，再打开 UART。场地字段及可选地标定位见策略文档。[比赛策略与坐标](docs/strategy.md)
+2. 将实测图像点填入 `config/ground-points.template.json` 的副本，固定图像宽高。每行是 `[u_px,v_px,前向米,左向米]`，原点为两轮轴线中点的地面投影。使用至少 4 个不共线拟合点和 2 个独立检查点，覆盖要使用的地面。部署新配置时还要分别量推口、中央和入口的独立检查点，按整车联调手册关联相机安装编号。
+3. 复制 `config/match.template.json` 为 `config/match.json`。填队色、抽签起始位姿 `[场地x米,y米,朝向弧度]`、四个半区的沿口、搜索点、车体扫掠半径、接触距离、可达推程、轮距、推送行程千分比及分阶段超时。由 prepare-field 绑定对应板端用途和测量清单指纹。实际相机延迟、水平放置的三轴重力读数必须测量，将投影误差限与本车过沿余量对照。应用先校验配置，再打开 UART。场地字段及可选地标定位见策略文档。[比赛策略与坐标](docs/strategy.md)
 4. 在实测起点需要过三根减速带时配置下文的 `start_lane`。安装推杆后测实际舵机型号、行程、原点和位置反馈，生成并构建专用 C 板配置。正式任务使用同一套 Python 接口，先停轮，再回零、推出、回收和释力，最后由图像复核目标是否完整越沿、稳定留在己方正确半区。[C 板实测配置生成器](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/match-profile.md)
 5. 先用无动力预览核对 AX 模型输出并测试过期图像和遮挡场景，再从单件转运进入完整摆阵。启动 `match`，按 C 板说明在 READY 长按 KEY ≥2 s 后释放，完成 SETUP 回零；返回 READY 后短按释放开始计时。每轮使用新的日志路径。
 

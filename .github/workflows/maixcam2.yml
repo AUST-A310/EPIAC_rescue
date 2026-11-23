@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install matching board SDK and host vision dependencies
-        run: python -m pip install ../firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5'
+        run: python -m pip install ../firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5' 'pillow>=10'
       - name: Verify perception, geometry, decisions, and firmware integration
         run: python -m unittest discover -s tests -v
       - name: Test the offline camera package and mission replay
@@ -26,10 +26,17 @@ jobs:
           python bundle.py "$RUNNER_TEMP/rescue-maixcam2.zip"
           python -m zipfile -e "$RUNNER_TEMP/rescue-maixcam2.zip" "$RUNNER_TEMP/app"
           cd "$RUNNER_TEMP/app/rescue-maixcam2"
+          python -m rescue_vision.package_check
           python -S main.py --help
           python -S -c "from rescue_cboard.delivery import SingleDelivery"
           python examples/replay/generate.py "$RUNNER_TEMP/replay"
           python main.py replay "$RUNNER_TEMP/replay/replay.json" "$RUNNER_TEMP/replay/events.jsonl" --compare
+          for team in red blue; do
+            trial="$RUNNER_TEMP/rehearse-$team"
+            python examples/replay/rehearse.py "$trial" --team "$team"
+            python main.py replay "$trial/rehearse.json" "$trial/events.jsonl" --compare
+            python main.py report "$trial/events.jsonl" --output "$trial/report"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: rescue-maixcam2

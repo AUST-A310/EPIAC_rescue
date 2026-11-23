@@ -4,13 +4,16 @@
 
 2027 年第十届中国大学生工程实践与创新能力大赛 · 智能+工程创新赛道
 
-**当前阶段为首台样车设计，基线日期为 2026-11-22。** 车身采用低重心双轮差速布局，两台 MG513X 配 60 mm 橡胶轮；大疆 C 板负责运动控制，MaixCAM2 4GB 负责车载视觉与决策。居中车头用固定净宽的开放导片和单轴竖推板，将一件目标沿地面送入本方对应半区。各页标明选型、计算假设和实测放行条件。
+现车使用 MG513X（12 V、1∶28、500 线 GMR）、60 mm 橡胶轮、TB6612、大疆 C 板与 MaixCAM2 4GB。当前底盘和相机可用于逐轮验证、训练实例分割和标准场地 180 秒无接触演练。正式转运使用居中开放导片与带原点、位置反馈的单轴推杆，目标始终由地面支承。
 
-## MaixCAM2 上位机
+## 从这里上车
 
-现有底盘和相机即可完成采图、颜色标定、串口握手和架空双轮视觉对准。正式任务使用实例掩膜、实测场地坐标及单轴推杆反馈。相机应用、C 板 Python SDK 和配置模板可打为同一个离线包。
-
-[明天的双板接线与运行顺序](maixcam2/README.md) · [从零标注、训练与 AX620E 转换](maixcam2/docs/models.md) · [比赛决策与回放](maixcam2/docs/strategy.md)
+| 任务 | 入口 |
+| --- | --- |
+| 明天从接线、采图一路做到全场复盘 | [整车联调手册](maixcam2/docs/field-day.md) |
+| 下载相机应用、诊断与架空轮检固件 | [候选发布](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.24-rc.1) · [上一个可回退版本](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.23-baseline) |
+| 从零标注、在 Mac 训练并编译 AX620E | [数据、训练、板上评估](maixcam2/docs/models.md) |
+| 查相机应用、赛场策略和统计口径 | [相机命令与接线](maixcam2/README.md) · [策略与回放](maixcam2/docs/strategy.md) · [日志字段](maixcam2/docs/logs.md) |
 
 ## C 板固件与联调
 

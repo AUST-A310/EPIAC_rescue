@@ -1,0 +1,78 @@
+name: Publish rescue field kits
+on:
+  push:
+    tags: ['rescue-*-rc.*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools-checkout
+      - name: Select immutable Git tag
+        id: ref
+        shell: bash
+        run: |
+          if [[ "${{ matrix.edition }}" == baseline ]]; then
+            echo "name=rescue-2026.11.23-baseline" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ steps.ref.outputs.name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install host dependencies and ARM toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          python -m pip install ./source/firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5' 'pillow>=10'
+      - name: Test the exact release sources
+        working-directory: source
+        run: |
+          cmake -S firmware/cboard -B "$RUNNER_TEMP/host" -DCMAKE_BUILD_TYPE=Debug
+          cmake --build "$RUNNER_TEMP/host" --parallel
+          ctest --test-dir "$RUNNER_TEMP/host" --output-on-failure
+          cd maixcam2
+          python -m unittest discover -s tests
+      - name: Build, extract and replay the release
+        run: |
+          python tools-checkout/tools/stage_release.py source "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP/kit"
+          sha256sum -c SHA256SUMS
+          python -m zipfile -e rescue-maixcam2.zip "$RUNNER_TEMP/unpack"
+          cd "$RUNNER_TEMP/unpack/rescue-maixcam2"
+          python examples/replay/generate.py "$RUNNER_TEMP/replay"
+          python main.py replay "$RUNNER_TEMP/replay/replay.json" "$RUNNER_TEMP/replay/events.jsonl" --compare
+          if [[ -f release.json ]]; then
+            python -m rescue_vision.package_check
+            python examples/replay/rehearse.py "$RUNNER_TEMP/field" --team red
+            python main.py replay "$RUNNER_TEMP/field/rehearse.json" "$RUNNER_TEMP/field/events.jsonl" --compare
+            python main.py report "$RUNNER_TEMP/field/events.jsonl" --output "$RUNNER_TEMP/round-report"
+          fi
+      - name: Publish immutable assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ref.outputs.name }}
+          EDITION: ${{ matrix.edition }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+            cd "$RUNNER_TEMP/published"
+            diff <(ls -1 "$RUNNER_TEMP/kit") <(ls -1 .)
+            sha256sum -c SHA256SUMS
+            test "$(jq -r .revision manifest.json)" = "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)"
+            exit
+          fi
+          notes="$GITHUB_WORKSPACE/tools-checkout/docs/validation/release-$EDITION.md"
+          gh release create "$TAG" "$RUNNER_TEMP/kit/"* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --latest=false --title "$TAG" --notes-file "$notes"
