@@ -16,6 +16,11 @@ static bool battery_configured(const battery_cal_t *b)
     return b->raw_low || b->raw_high || b->mv_low || b->mv_high || b->cutoff_mv;
 }
 
+static bool field_profile(const app_config_t *c)
+{
+    return c->mode == PROFILE_REHEARSAL || c->mode == PROFILE_MATCH;
+}
+
 bool app_config_valid(const app_config_t *c)
 {
     if (!drive_cal_valid(&c->drive) || !devices_config_valid(&c->devices) ||
@@ -23,6 +28,13 @@ bool app_config_valid(const app_config_t *c)
         (c->board.driver != BOARD_TB6612 && c->board.driver != BOARD_DRV8874) ||
         c->board.servo_present != c->devices.servo_enabled ||
         c->board.i2c_present != c->devices.ads_enabled)
+        return false;
+    const uint8_t unset[32] = {0};
+    if (c->mode > PROFILE_MATCH ||
+        (field_profile(c) && (!c->allow_motion || !memcmp(c->profile_digest, unset, sizeof unset) ||
+         c->board.servo_present != (c->mode == PROFILE_MATCH) || !c->drive.low_progress_timeout_ms)) ||
+        (c->mode == PROFILE_RAISED && c->board.servo_present) ||
+        (c->mode == PROFILE_DIAGNOSTIC && c->allow_motion))
         return false;
     const battery_cal_t *b = &c->battery;
     return !battery_configured(b) ||
@@ -35,6 +47,7 @@ static void stop(rescue_app_t *a, enum stop_reason reason, uint32_t now)
     board_drive_off();
     drive_stop(&a->drive);
     a->push_active = false;
+    a->vision_seen = false;
     if (a->state == MATCH_RUNNING) {
         a->elapsed = now - a->started;
         a->state = MATCH_STOPPED;
@@ -139,7 +152,7 @@ void app_init(rescue_app_t *a, const app_config_t *c)
 static uint32_t capabilities(const rescue_app_t *a)
 {
     const devices_config_t *d = &a->cfg->devices;
-    return RL_CAP_CONTROL_FEEDBACK | 1u | (a->cfg->board.driver == BOARD_TB6612 ? 2u : 4u) |
+    return RL_CAP_IDENTITY | RL_CAP_CONTROL_FEEDBACK | 1u | (a->cfg->board.driver == BOARD_TB6612 ? 2u : 4u) |
            (a->gyro_seen ? 8u : 0) | (a->accel_seen ? 16u : 0) |
            (battery_configured(&a->cfg->battery) ? 32u : 0) |
            (d->ads_enabled && d->adc_cal[0].units_per_kcount && d->adc_cal[1].units_per_kcount
@@ -428,6 +441,7 @@ static void ack(rescue_app_t *a, const rl_frame_t *f, enum rl_result code)
 static void end_setup(rescue_app_t *a)
 {
     a->push_active = false;
+    a->vision_seen = false;
     a->state = MATCH_LOCKED;
     a->key_armed = false;
     board_drive_off();
@@ -500,6 +514,22 @@ static enum rl_result motion_request(rescue_app_t *a, const rl_frame_t *f, uint3
     return RL_OK;
 }
 
+#ifdef RESCUE_SOURCE_HEADER
+#include "rescue_source_id.h"
+#else
+#define RESCUE_SOURCE_BYTES {0}
+#endif
+static void send_identity(rescue_app_t *a, uint16_t seq)
+{
+    static const uint8_t revision[20] = RESCUE_SOURCE_BYTES;
+    rl_frame_t out = {.type = RL_IDENTITY, .session = a->session, .seq = seq, .len = RL_IDENTITY_BYTES};
+    out.payload[0] = 1; /* identity schema */
+    out.payload[1] = (uint8_t)a->cfg->mode;
+    memcpy(out.payload + 2, a->cfg->profile_digest, 32);
+    memcpy(out.payload + 34, revision, 20);
+    transmit(a, &out);
+}
+
 static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
 {
     if (f->type == RL_STOP && f->deadline_ms == 0) {
@@ -529,6 +559,7 @@ static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
             }
             a->session = fresh;
             a->nonce = nonce;
+            a->vision_seen = false;
             a->seq_seen = false;
             a->key_armed = false;
         }
@@ -546,6 +577,26 @@ static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
         ack(a, f, RL_SESSION);
         return;
     }
+    if (f->type == RL_VISION_READY) {
+        enum rl_result result = RL_OK;
+        if (!field_profile(a->cfg))
+            result = RL_UNAVAILABLE;
+        else if (a->state == MATCH_RUNNING || a->state == MATCH_SETUP)
+            result = RL_OK; /* The physical release may precede its asynchronous status packet. */
+        else if (a->state != MATCH_READY && a->state != MATCH_LOCKED)
+            result = RL_STATE;
+        else if (!rl_deadline_valid(now, f->deadline_ms, MAX_LEASE_MS))
+            result = RL_EXPIRED;
+        else if (a->vision_seen && !rl_seq_newer(f->seq, a->vision_seq))
+            result = RL_SEQUENCE;
+        else {
+            a->vision_seen = true;
+            a->vision_seq = f->seq;
+            a->vision_until = f->deadline_ms;
+        }
+        ack(a, f, result);
+        return;
+    }
     if (f->type == RL_WHEELS || f->type == RL_PUSH) {
         ack(a, f, motion_request(a, f, now));
         return;
@@ -554,7 +605,9 @@ static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
         ack(a, f, RL_RANGE);
         return;
     }
-    if (f->type == RL_STATE_QUERY)
+    if (f->type == RL_IDENTITY_QUERY)
+        send_identity(a, f->seq);
+    else if (f->type == RL_STATE_QUERY)
         send_status(a, now, f->seq, RL_STATUS);
     else if (f->type == RL_STATUS_QUERY)
         send_status(a, now, f->seq, RL_STATUS_REPLY);
@@ -646,7 +699,10 @@ static void interlock(rescue_app_t *a, uint32_t now)
                     a->state = MATCH_SETUP;
                     a->setup_started = now;
                 }
-            } else {
+            } else if (!field_profile(a->cfg) ||
+                       (a->vision_seen && rl_deadline_valid(now, a->vision_until, MAX_LEASE_MS) &&
+                        pusher_stowed(a, now))) {
+                a->vision_seen = false;
                 a->state = MATCH_RUNNING;
                 a->started = now;
                 a->wheels_until = now + MAX_LEASE_MS;

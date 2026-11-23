@@ -86,3 +86,5 @@ def navigation_tick(board, stamp_ms, linear_m_s, yaw_rad_s):
 基础 v1 固件支持握手、基础状态、双轮、推杆、STOP 和四类基础遥测。带 `Capability.EXTENDED_CONTROL` 的固件另支持实际配置、带样本时刻的控制反馈以及独立的状态查询应答。基础版无法回传配置限速，SDK 仅检查协议上限 ±300 mm/s，实际固件可进一步拒绝。基础版查询状态时先用带 cookie 的 SYNC 排空更早的广播，避免把串口积压的 RUNNING 当作当前状态。
 
 单次请求默认预算 32 ms，可按实测 UART 和系统调度调整。MaixPy 底层 write 没有独立的硬超时参数，Python 无法抢占被阻塞的驱动。一次 push_cycle 包含两个请求，自动刷新时钟还会增加一次往返。读取 PROFILE、舵机型号和支路 ADC 应放在低频诊断路径。时间对齐是带 RTT、板时漂移和毫秒量化误差的估计；FEEDBACK 给出的时刻为 C 板轮询取得样本的时刻。[线协议与字节定义](protocol.md)
+
+`Capability.IDENTITY` 对应 `board.read_identity()` 和赛前 `board.vision_ready(observed_at_ms=图像时刻, lease_ms=期限)`。用途是字符串 `diagnostic`、`raised`、`rehearsal`、`match`。`identity.profile_sha256`、`identity.source_revision` 以十六进制或 None 表示。场地模式逐帧提供准备证据且需要实体 KEY 短按；架空配置保留无需相机的逐轮启动。只读属性 `board.host_rx_bad_frames` 统计本机串口解码器拒绝的不完整或损坏报文块，与 C 板 DIAG 的接收计数独立。

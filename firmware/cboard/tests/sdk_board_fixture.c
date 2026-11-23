@@ -37,6 +37,7 @@ void sdk_boot(int motion_enabled)
     home_override = -1;
     fixture_profile = profile;
     fixture_profile.allow_motion = motion_enabled != 0;
+    fixture_profile.mode = motion_enabled ? PROFILE_RAISED : PROFILE_DIAGNOSTIC;
     init(&fixture_profile);
 }
 
@@ -44,8 +45,21 @@ void sdk_boot_with_servo(void)
 {
     sdk_boot(1);
     reset_sts_fixture();
+    b.position = b.target = c.home_ticks; /* A physically stowed initial bench fixture. */
+    fixture_profile.mode = PROFILE_MATCH;
+    fixture_profile.drive.low_progress_timeout_ms = 1400;
+    memset(fixture_profile.profile_digest, 0xa5, sizeof fixture_profile.profile_digest);
     fixture_profile.board.servo_present = true;
     fixture_profile.devices = c;
+    init(&fixture_profile);
+}
+
+void sdk_boot_rehearsal(void)
+{
+    sdk_boot(1);
+    fixture_profile.mode = PROFILE_REHEARSAL;
+    fixture_profile.drive.low_progress_timeout_ms = 1400;
+    memset(fixture_profile.profile_digest, 0x5a, sizeof fixture_profile.profile_digest);
     init(&fixture_profile);
 }
 

@@ -1,11 +1,13 @@
 """Generate one C-board match profile from team measurements. No hardware or SDK imports."""
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
 
 DRIVE = {
+    "low_progress_timeout_ms": (250, 10000),
     "kp": (0, 10),
     "ki": (0, 100),
     "feedforward": (0, 10),
@@ -36,7 +38,7 @@ BATTERY = {
 ADC = {"raw_zero": (-32768, 32767), "units_per_kcount": (-(2**31), 2**31 - 1)}
 
 
-def template():
+def template(mode="match"):
     return {
         "driver": "tb6612",
         "drive": {
@@ -44,7 +46,7 @@ def template():
             "counts_per_turn": [None, None],
             **dict.fromkeys(DRIVE),
         },
-        "servo": dict.fromkeys(SERVO),
+        "servo": dict.fromkeys(SERVO) if mode == "match" else None,
         "battery": None,
         "ads": None,
     }
@@ -75,9 +77,21 @@ def _aggregate(fields):
     return "{ " + ", ".join(fields) + " }"
 
 
-def generate(data):
+def profile_sha256(data, mode):
+    canonical = json.dumps(
+        {"schema": 1, "mode": mode, "measurements": data},
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def generate(data, mode="match"):
     """Validate values and format trusted field names with numeric-only C literals."""
-    _keys(data, template(), "top level")
+    if mode not in ("match", "rehearsal"):
+        raise ValueError("mode must be match or rehearsal")
+    _keys(data, template(mode), "top level")
     drivers = {"tb6612": "BOARD_TB6612", "drv8874": "BOARD_DRV8874"}
     if not isinstance(data["driver"], str) or data["driver"] not in drivers:
         raise ValueError(
@@ -85,7 +99,10 @@ def generate(data):
         )
     d, s, b, adc = (data[k] for k in ("drive", "servo", "battery", "ads"))
     _keys(d, template()["drive"], "drive")
-    _keys(s, SERVO, "servo")
+    if mode == "match":
+        _keys(s, SERVO, "servo")
+    elif s is not None:
+        raise ValueError("wheel-only rehearsal requires servo=null")
     drive = _fields(d, DRIVE, floats=("kp", "ki", "feedforward", "accel_mm_s2"))
     for name, low, high in (
         ("circumference_mm", 80, 400),
@@ -103,10 +120,13 @@ def generate(data):
                 ]
             )
         )
-    devices = [".servo_enabled = true", *_fields(s, SERVO)]
-    if abs(s["end_ticks"] - s["home_ticks"]) <= 2 * s["tolerance_ticks"]:
-        raise ValueError("measured servo travel must exceed twice tolerance_ticks")
-    board = [f".driver = {drivers[data['driver']]}", ".servo_present = true"]
+    devices = [".servo_enabled = false"]
+    board = [f".driver = {drivers[data['driver']]}"]
+    if mode == "match":
+        devices = [".servo_enabled = true", *_fields(s, SERVO)]
+        if abs(s["end_ticks"] - s["home_ticks"]) <= 2 * s["tolerance_ticks"]:
+            raise ValueError("measured servo travel must exceed twice tolerance_ticks")
+        board.append(".servo_present = true")
     if adc is not None:
         _keys(adc, ("address", "channels"), "ads")
         addr = _number(adc["address"], "ads.address", 0x48, 0x4B)
@@ -125,6 +145,9 @@ def generate(data):
         )
         board.append(".i2c_present = true")
     fields = [
+        f".mode = PROFILE_{mode.upper()}",
+        ".profile_digest = "
+        + _aggregate([hex(v) for v in bytes.fromhex(profile_sha256(data, mode))]),
         ".board = " + _aggregate(board),
         ".drive = " + _aggregate(drive),
         ".devices = " + _aggregate(devices),
@@ -161,15 +184,20 @@ def checked_object(pairs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("template", help="print the blank measurement form as JSON")
+    blank = commands.add_parser(
+        "template", help="print the blank measurement form as JSON"
+    )
     build = commands.add_parser(
         "build", help="validate measurements and generate APP_PROFILE"
     )
     build.add_argument("json_path", type=Path)
     build.add_argument("header_path", type=Path)
+    for sub in (blank, build):
+        sub.add_argument("--mode", choices=("match", "rehearsal"), default="match")
+    build.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if args.action == "template":
-        print(json.dumps(template(), indent=2))
+        print(json.dumps(template(args.mode), indent=2))
         return
     try:
         if args.header_path.resolve() == args.json_path.resolve():
@@ -177,7 +205,22 @@ def main():
         source = json.loads(
             args.json_path.read_text(encoding="utf-8"), object_pairs_hook=checked_object
         )
-        args.header_path.write_text(generate(source), encoding="utf-8")
+        if args.manifest and args.manifest.resolve() in (
+            args.json_path.resolve(),
+            args.header_path.resolve(),
+        ):
+            raise ValueError("manifest requires a distinct file")
+        header = generate(source, args.mode)
+        args.header_path.write_text(header, encoding="utf-8")
+        if args.manifest:
+            manifest = {
+                "schema": 1,
+                "mode": args.mode,
+                "profile_sha256": profile_sha256(source, args.mode),
+            }
+            args.manifest.write_text(
+                json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+            )
     except (ValueError, OSError) as error:
         parser.exit(2, f"match_profile: {error}\n")
 

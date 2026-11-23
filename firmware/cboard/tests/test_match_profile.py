@@ -2,11 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+
+from synthetic_profiles import synthetic_measurements
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -14,42 +16,15 @@ import match_profile
 
 
 class MatchProfileTest(unittest.TestCase):
-    def measured_fixture(self):
-        # Deliberately synthetic; this profile is confined to the generated test directory.
-        return {
-            "driver": "tb6612",
-            "drive": {
-                "circumference_mm": [183.4, 184.4],
-                "counts_per_turn": [56001, 55998],
-                "kp": 0.5,
-                "ki": 2.0,
-                "feedforward": 1.0,
-                "accel_mm_s2": 280,
-                "max_mm_s": 90,
-                "max_permille": 90,
-            },
-            "servo": {
-                "servo_id": 1,
-                "expected_model": 123,
-                "home_ticks": 2050,
-                "end_ticks": 850,
-                "tolerance_ticks": 10,
-                "speed_ticks_s": 1000,
-                "acceleration": 20,
-                "torque_limit": 240,
-                "max_current_raw": 90,
-                "current_uA_per_count": 0,
-                "travel_timeout_ms": 1000,
-            },
-            "battery": None,
-            "ads": None,
-        }
-
     def test_actual_firmware_acceptance(self):
-        fixture = self.measured_fixture()
-        fixture["battery"] = dict(
-            raw_low=100, raw_high=1024, mv_low=1000, mv_high=12000, cutoff_mv=9100
-        )
+        fixture = synthetic_measurements()
+        fixture["battery"] = {
+            "raw_low": 100,
+            "raw_high": 1024,
+            "mv_low": 1000,
+            "mv_high": 12000,
+            "cutoff_mv": 9100,
+        }
         fixture["ads"] = {
             "address": 73,
             "channels": [{"raw_zero": 1, "units_per_kcount": 60}] * 4,
@@ -87,6 +62,20 @@ class MatchProfileTest(unittest.TestCase):
             )
             subprocess.run([str(exe)], check=True)
 
+    def test_rehearsal_disables_servo_and_fingerprints_complete_calibration(self):
+        data = synthetic_measurements()
+        full_digest = match_profile.profile_sha256(data, "match")
+        data["drive"]["kp"] += 0.1
+        self.assertNotEqual(full_digest, match_profile.profile_sha256(data, "match"))
+        with self.assertRaisesRegex(ValueError, "wheel-only"):
+            match_profile.generate(data, "rehearsal")
+        data["servo"] = None
+        header = match_profile.generate(data, "rehearsal")
+        self.assertIn("PROFILE_REHEARSAL", header)
+        self.assertIn(".servo_enabled = false", header)
+        self.assertNotIn(".servo_present = true", header)
+        self.assertIsNone(match_profile.template("rehearsal")["servo"])
+
     def test_blank_and_invalid_inputs_do_not_generate_firmware(self):
         with self.assertRaises(ValueError):
             match_profile.generate(match_profile.template())
@@ -95,7 +84,7 @@ class MatchProfileTest(unittest.TestCase):
             ("expected_model", 65535),
             ("end_ticks", 2051),
         ):
-            cfg = self.measured_fixture()
+            cfg = synthetic_measurements()
             cfg["servo"][field] = invalid
             with self.subTest(field=field), self.assertRaises(ValueError):
                 match_profile.generate(cfg)

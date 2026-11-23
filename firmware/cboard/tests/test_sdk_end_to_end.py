@@ -32,7 +32,7 @@ def load_fixture(tmp):
     fixture = ct.CDLL(filename)
     for name, args, result in (
             ("sdk_boot", [ct.c_int], None), ("sdk_tick", [ct.c_uint], None),
-            ("sdk_boot_with_servo", [], None), ("sdk_home_override", [ct.c_int], None),
+            ("sdk_boot_rehearsal", [], None), ("sdk_boot_with_servo", [], None), ("sdk_home_override", [ct.c_int], None),
             ("sdk_millis", [], ct.c_uint32), ("sdk_key", [ct.c_int], None),
             ("sdk_turn", [ct.c_int, ct.c_int], None),
             ("sdk_read", [ct.c_void_p, ct.c_size_t], ct.c_size_t),
@@ -89,7 +89,7 @@ class BoardSerial:
                     continue
                 if self.legacy and frame.kind == wire.WELCOME:
                     nonce, caps, lease = struct.unpack("<IIH", frame.payload)
-                    data = struct.pack("<IIH", nonce, caps & ~int(Capability.EXTENDED_CONTROL), lease)
+                    data = struct.pack("<IIH", nonce, caps & ~int(Capability.EXTENDED_CONTROL | Capability.IDENTITY), lease)
                     frame = wire.Frame(frame.kind, frame.session, frame.seq, frame.deadline_ms, data)
                 self.read_buffer.extend(wire.encode(frame))
         return len(self.read_buffer)
@@ -122,9 +122,41 @@ class SdkFirmwareTest(unittest.TestCase):
         self.assertEqual(self.board.read_status().match_state, MatchState.READY)
         self.c.sdk_key(1)
         self.port.advance(40)
+        if self.board.supports(Capability.IDENTITY) and self.board.read_identity().mode in ("match", "rehearsal"):
+            self.board.vision_ready(observed_at_ms=self.port.now())
         self.c.sdk_key(0)
         self.port.advance(28)
         self.assertEqual(self.board.wait_for_start(80).match_state, MatchState.RUNNING)
+
+    def test_field_launch_requires_same_session_live_image_and_fresh_stowed_mechanism(self):
+        self.c.sdk_boot_with_servo()
+        self.board.connect()
+        ident = self.board.read_identity()
+        self.assertEqual((ident.mode, ident.profile_sha256), ("match", "a5"*32))
+        self.port.advance(1100)
+        def key_press():
+            self.c.sdk_key(1)
+            self.port.advance(35)
+            self.c.sdk_key(0)
+            self.port.advance(35)
+            return self.board.read_status().match_state
+        self.assertEqual(key_press(), MatchState.READY)
+        self.board.vision_ready(observed_at_ms=self.port.now())
+        self.port.advance(151)
+        self.assertEqual(key_press(), MatchState.READY)
+        self.board.vision_ready(observed_at_ms=self.port.now())
+        self.board.reconnect()
+        self.assertEqual(key_press(), MatchState.READY)
+        self.c.sdk_home_override(0)
+        self.board.vision_ready(observed_at_ms=self.port.now())
+        self.assertEqual(key_press(), MatchState.READY)
+        self.c.sdk_home_override(-1)
+        self.port.advance(35)
+        self.board.vision_ready(observed_at_ms=self.port.now())
+        self.assertEqual(self.board.read_status().match_state, MatchState.READY)
+        self.assertEqual(key_press(), MatchState.RUNNING)
+        self.assertEqual(self.board.read_feedback().requested_left_mm_s, 0)
+        self.assertEqual(self.board.host_rx_bad_frames, 0)
 
     def test_capabilities_clock_profile_and_electrical_diagnostics(self):
         welcome = self.board.connect()

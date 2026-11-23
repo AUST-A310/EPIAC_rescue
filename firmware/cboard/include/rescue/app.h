@@ -26,11 +26,14 @@ typedef struct {
     uint16_t raw_low, raw_high, mv_low, mv_high, cutoff_mv;
 } battery_cal_t; /**< Two measured PF10 ADC/millivolt pairs; all zero disables scaling. */
 
+enum profile_mode { PROFILE_DIAGNOSTIC, PROFILE_RAISED, PROFILE_REHEARSAL, PROFILE_MATCH };
 typedef struct {
     board_config_t board;
     drive_cal_t drive;
     devices_config_t devices;
     battery_cal_t battery;
+    enum profile_mode mode;
+    uint8_t profile_digest[32]; /**< SHA-256 of the canonical commissioned parameter set and purpose. */
     bool allow_motion; /**< Build/commissioning decision. Default image is diagnostic. */
 } app_config_t;
 
@@ -47,6 +50,9 @@ typedef struct {
         battery_ms;
     uint32_t bad_frames, tx_drops, last_uart_errors, last_servo_errors;
     uint16_t last_seq, telemetry_seq, battery_raw, battery_mv, gyro_samples, push_position;
+    uint32_t vision_until;
+    uint16_t vision_seq;
+    bool vision_seen;
     uint16_t push_started_seq; /**< First accepted HOME/POSITION in the current target lease. */
     uint8_t push_action, last_action_kind;
     bool seq_seen, key_raw, key_stable, released, key_armed, push_active;

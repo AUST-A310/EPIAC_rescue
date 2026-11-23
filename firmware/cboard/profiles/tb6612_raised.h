@@ -2,7 +2,7 @@
  * a fresh session, a physical KEY start and continuous deadlines. Re-measure the
  * circumference, PI gains and feasible speed under load before a floor run. */
 #define APP_PROFILE                                                                                \
-    {.board = {.driver = BOARD_TB6612},                                                            \
+    {.mode = PROFILE_RAISED, .board = {.driver = BOARD_TB6612},                                                            \
      .drive = {.circumference_mm = {188.496f, 188.496f},                                           \
                .counts_per_turn = {56000, 56000},                                                  \
                .kp = 0.45f,                                                                        \

@@ -14,8 +14,9 @@ static rl_frame_t last_reply, last_status;
 static rescue_app_t app;
 static const app_config_t profile = {
     .board = {.driver = BOARD_TB6612},
+    .mode = PROFILE_RAISED,
     .allow_motion = true,
-    .drive = {{188.5f, 188.5f}, {56000, 56000}, 0.45f, 1.5f, 1, 350, 100, 100}};
+    .drive = {{188.5f, 188.5f}, {56000, 56000}, 0.45f, 1.5f, 1, 350, 100, 100, 0}};
 
 bool board_init(board_config_t config)
 {
@@ -379,6 +380,7 @@ int main(int argc, char **argv)
     observe.devices.servo_observe_only = true;
     assert(!app_config_valid(&observe));
     observe.allow_motion = false;
+    observe.mode = PROFILE_DIAGNOSTIC;
     assert(app_config_valid(&observe));
 
     init(&profile);

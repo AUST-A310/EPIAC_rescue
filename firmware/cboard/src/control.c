@@ -13,7 +13,8 @@ bool drive_cal_valid(const drive_cal_t *c)
             c->counts_per_turn[i] < 64 || c->counts_per_turn[i] > 100000)
             return false;
     }
-    return c->kp >= 0 && c->kp <= 10 && c->ki >= 0 && c->ki <= 100 && c->feedforward >= 0 &&
+    return (!c->low_progress_timeout_ms || (c->low_progress_timeout_ms >= 250 && c->low_progress_timeout_ms <= 10000)) &&
+           c->kp >= 0 && c->kp <= 10 && c->ki >= 0 && c->ki <= 100 && c->feedforward >= 0 &&
            c->feedforward <= 10 && c->accel_mm_s2 >= 10 && c->accel_mm_s2 <= 2000 &&
            c->max_mm_s > 0 && c->max_mm_s <= 300 && c->max_permille > 0 && c->max_permille <= 1000;
 }
@@ -28,13 +29,17 @@ void drive_stop(drive_t *d)
     for (unsigned i = 0; i < 2; ++i) {
         d->requested[i] = d->output[i] = 0;
         d->integral[i] = d->reference[i] = 0;
+        d->expected_counts[i] = 0;
+        d->progress_counts[i] = d->progress_ms[i] = 0;
         d->stalled_ms[i] = d->backward_ms[i] = 0;
     }
 }
 
-static drive_result_t regulate(drive_t *d, const drive_cal_t *c, unsigned i, unsigned ms)
+static drive_result_t regulate(drive_t *d, const drive_cal_t *c, unsigned i, unsigned ms, int delta)
 {
     if (!d->requested[i]) {
+        d->expected_counts[i] = 0;
+        d->progress_counts[i] = d->progress_ms[i] = 0;
         d->reference[i] = d->integral[i] = 0;
         d->output[i] = 0;
         d->stalled_ms[i] = d->backward_ms[i] = 0;
@@ -56,6 +61,28 @@ static drive_result_t regulate(drive_t *d, const drive_cal_t *c, unsigned i, uns
     if ((base + next_i <= high || error < 0) && (base + next_i >= low || error > 0))
         d->integral[i] = next_i;
     d->output[i] = (int16_t)limit(base + d->integral[i], low, high);
+    /* At a small sustained target even full integral effort can fall below the normal
+     * stall threshold. Measure signed encoder progress over a commissioned time window;
+     * a direction change or a stopped axis starts a fresh window. */
+    if (c->low_progress_timeout_ms && fabsf(ref) >= 1 &&
+        ref * previous > 0 && ref * d->requested[i] > 0) {
+        if (d->progress_ms[i] < c->low_progress_timeout_ms)
+            d->progress_ms[i] += ms;
+        d->expected_counts[i] += fabsf(ref) * dt * c->counts_per_turn[i] / c->circumference_mm[i];
+        d->progress_counts[i] += ref > 0 ? delta : -delta;
+        /* Coarse encoders can legitimately produce zero ticks in one short interval.
+         * Wait for four expected counts to distinguish a fault from quantization. */
+        if (d->progress_ms[i] >= c->low_progress_timeout_ms && d->expected_counts[i] >= 4.0f) {
+            const float minimum = fmaxf(1.0f, d->expected_counts[i] * 0.10f);
+            if (d->progress_counts[i] < minimum)
+                return d->progress_counts[i] < -minimum ? DRIVE_REVERSED : DRIVE_STALL;
+            d->expected_counts[i] = 0;
+            d->progress_counts[i] = d->progress_ms[i] = 0;
+        }
+    } else {
+        d->expected_counts[i] = 0;
+        d->progress_counts[i] = d->progress_ms[i] = 0;
+    }
     const bool effort = fabsf(ref) >= 35 && fabsf((float)d->output[i]) >= 60;
     d->stalled_ms[i] = effort && fabsf(d->speed[i]) < 5 ? d->stalled_ms[i] + ms : 0;
     d->backward_ms[i] =
@@ -106,7 +133,7 @@ drive_result_t drive_update(drive_t *d, const drive_cal_t *c, uint32_t now, uint
     }
     if (enabled) {
         for (unsigned i = 0; i < 2; ++i) {
-            drive_result_t result = regulate(d, c, i, ms);
+            drive_result_t result = regulate(d, c, i, ms, delta[i]);
             if (result != DRIVE_OK) {
                 drive_stop(d);
                 return result;

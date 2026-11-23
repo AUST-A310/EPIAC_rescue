@@ -14,6 +14,7 @@ typedef struct {
     float kp, ki, feedforward; /**< Per mille per mm/s, per mm/s/s integral, per mm/s. */
     float accel_mm_s2;
     uint16_t max_mm_s, max_permille;
+    uint16_t low_progress_timeout_ms; /**< Calibrated 250..10000 ms; zero disables on bench. */
 } drive_cal_t;
 
 typedef struct {
@@ -22,6 +23,9 @@ typedef struct {
     float speed[2], reference[2], integral[2];
     uint32_t last_ms;
     uint16_t stalled_ms[2], backward_ms[2];
+    int32_t progress_counts[2];
+    float expected_counts[2];
+    uint16_t progress_ms[2];
     int16_t requested[2], output[2];
     bool initialized, measured;
 } drive_t;

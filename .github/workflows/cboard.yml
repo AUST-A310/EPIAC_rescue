@@ -42,6 +42,18 @@ jobs:
             cmake --build "build-$profile" --parallel
             arm-none-eabi-size "build-$profile/rescue.elf"
           done
+      - name: Cross-link generated rehearsal and match profiles with synthetic measurements
+        run: |
+          scratch="$RUNNER_TEMP/cboard-generated-check"
+          mkdir -p "$scratch"
+          for mode in rehearsal match; do
+            python3 tests/synthetic_profiles.py "$mode" > "$scratch/$mode.json"
+            python3 tools/match_profile.py build "$scratch/$mode.json" "$scratch/$mode.h" --mode "$mode" --manifest "$scratch/$mode-manifest.json"
+            cmake -S . -B "$scratch/build-$mode" -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake -DCMAKE_BUILD_TYPE=Release -DRESCUE_PROFILE="$scratch/$mode.h"
+            cmake --build "$scratch/build-$mode" --parallel
+            test -s "$scratch/build-$mode/rescue.bin"
+            arm-none-eabi-size "$scratch/build-$mode/rescue.elf"
+          done
       - name: Package raised-wheel TB6612 firmware
         run: |
           mkdir -p "$RUNNER_TEMP/raised-wheel"

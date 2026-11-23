@@ -10,7 +10,7 @@ from . import measurements
 from . import rescue_link as wire
 from .odometry import Geometry, OdomSample, Odometry, Pose, signed_delta32
 from .telemetry import (Ack, AckResult, Auxiliary, Capability, DeviceInfo, Diagnostics, Feedback,
-                        MatchState, Profile, Status, Welcome, decode_telemetry)
+                        Identity, MatchState, Profile, Status, Welcome, decode_telemetry)
 from .transport import CommandRejected, ReplyTimeout, Transport, TransportError, open_maix_port
 
 
@@ -102,6 +102,11 @@ class CBoard:
         self._open()
         if self.welcome is None:
             raise RuntimeError("call connect() before using this interface")
+
+    @property
+    def host_rx_bad_frames(self) -> int:
+        """Maix decoder's cumulative invalid COBS/CRC/shape blocks since opening this transport."""
+        return self._io.decoder.bad_blocks
 
     @property
     def session(self) -> int:
@@ -253,6 +258,18 @@ class CBoard:
     def _extended(self):
         if not self.supports(Capability.EXTENDED_CONTROL):
             raise UnsupportedFeature("this firmware does not advertise PROFILE/FEEDBACK")
+
+    def read_identity(self) -> Identity:
+        """Board purpose and exact commissioned digest. Old boards remain queryable via read_profile."""
+        if not self.supports(Capability.IDENTITY):
+            raise UnsupportedFeature("board does not advertise commissioned identity")
+        return self._read(self._client.query_identity, wire.IDENTITY)
+
+    def vision_ready(self, *, observed_at_ms: int, lease_ms: int = 120) -> Ack:
+        """Admit a recent pre-start image. No motor or servo output. The physical KEY starts play."""
+        if not self.supports(Capability.IDENTITY):
+            raise UnsupportedFeature("board does not advertise pre-start vision admission")
+        return self._action(self._client.vision_ready(*self._timing(observed_at_ms, lease_ms)))
 
     def read_profile(self) -> Profile:
         """Read the active firmware's wheel limits, encoder geometry and pusher calibration."""

@@ -11,6 +11,17 @@ target_link_libraries(rescue_core PUBLIC m)
 
 if(CMAKE_CROSSCOMPILING)
     enable_language(ASM)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(source_id_header "${CMAKE_CURRENT_BINARY_DIR}/rescue_source_id.h")
+    # Git metadata and tracked edits can change between two incremental builds.
+    # Recheck on every build; the helper rewrites the header only when its contents change.
+    add_custom_target(rescue_source_id
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/source_identity.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}" "${source_id_header}"
+        BYPRODUCTS "${source_id_header}" VERBATIM)
+    add_dependencies(rescue_core rescue_source_id)
+    target_include_directories(rescue_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(rescue_core PRIVATE RESCUE_SOURCE_HEADER=1)
     set(RESCUE_PROFILE "" CACHE FILEPATH "Header defining the APP_PROFILE configuration initializer")
     add_executable(rescue.elf src/main.c src/config.c
         board/startup.S board/board.c board/serial.c board/i2c.c board/sensors.c)

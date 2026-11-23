@@ -54,6 +54,8 @@ bool rl_shape_valid(const rl_frame_t *f)
     case RL_SYNC:
     case RL_WHEELS:
         return f->len == 4u;
+    case RL_IDENTITY_QUERY:
+    case RL_VISION_READY:
     case RL_STATE_QUERY:
     case RL_DIAG_QUERY:
     case RL_AUX_QUERY:
@@ -80,6 +82,8 @@ bool rl_shape_valid(const rl_frame_t *f)
         return f->len == 22u;
     case RL_DEVICE:
         return f->len == 20u;
+    case RL_IDENTITY:
+        return f->len == RL_IDENTITY_BYTES;
     case RL_PROFILE:
         return f->len == RL_PROFILE_BYTES;
     case RL_FEEDBACK:

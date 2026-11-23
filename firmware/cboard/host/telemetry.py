@@ -30,6 +30,7 @@ class Capability(IntFlag):
     ADS1015 = 1 << 9
     MOTION_ENABLED = 1 << 10
     EXTENDED_CONTROL = 1 << 11
+    IDENTITY = 1 << 12
 
 
 class MatchState(IntEnum):
@@ -93,6 +94,8 @@ class RequestType(IntEnum):
     DIAG_QUERY = wire.DIAG_QUERY
     AUX_QUERY = wire.AUX_QUERY
     DEVICE_QUERY = wire.DEVICE_QUERY
+    IDENTITY_QUERY = wire.IDENTITY_QUERY
+    VISION_READY = wire.VISION_READY
     PROFILE_QUERY = wire.PROFILE_QUERY
     FEEDBACK_QUERY = wire.FEEDBACK_QUERY
     STATUS_QUERY = wire.STATUS_QUERY
@@ -212,6 +215,14 @@ class Received:
         if max_age_ms < 0:
             raise ValueError("max_age_ms must be nonnegative")
         return 0 <= now_ms - self.received_at_ms <= max_age_ms
+
+
+@dataclass(frozen=True)
+class Identity(Received):
+    """Commissioning purpose, measured-config SHA-256 and clean source Git revision if known."""
+    mode: str
+    profile_sha256: str | None
+    source_revision: str | None
 
 
 @dataclass(frozen=True)
@@ -588,7 +599,7 @@ def _feedback(frame, meta):
     )
 
 
-Telemetry = Status | Diagnostics | Auxiliary | DeviceInfo | Ack | Welcome | Profile | Feedback
+Telemetry = Identity | Status | Diagnostics | Auxiliary | DeviceInfo | Ack | Welcome | Profile | Feedback
 
 
 def decode_telemetry(frame: wire.Frame, received_at_ms: int) -> Telemetry:
@@ -598,6 +609,15 @@ def decode_telemetry(frame: wire.Frame, received_at_ms: int) -> Telemetry:
     The raw integer layouts remain accessible through the rescue_link module.
     """
     meta = dict(session=frame.session, seq=frame.seq, received_at_ms=received_at_ms)
+    if frame.kind == wire.IDENTITY and len(frame.payload) == 54:
+        schema, mode = frame.payload[:2]
+        if schema != 1:
+            raise ValueError("unsupported identity schema")
+        kinds = ("diagnostic", "raised", "rehearsal", "match")
+        digest, source = frame.payload[2:34], frame.payload[34:]
+        return Identity(**meta, mode=kinds[mode] if mode < len(kinds) else "unknown",
+                        profile_sha256=digest.hex() if any(digest) else None,
+                        source_revision=source.hex() if any(source) else None)
     if frame.kind in (wire.STATUS, wire.STATUS_REPLY):
         return _status(frame, meta)
     if frame.kind == wire.DIAG:
