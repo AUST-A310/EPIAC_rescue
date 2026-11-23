@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import asdict
+from hashlib import sha256
 
 from .profiles import _json, _mission
 from .types import Scene
@@ -27,6 +28,7 @@ def replay(args):
     dropped = 0
     from_runtime = False
     ended = False
+    source_files = {}
     with args.trace.open(encoding="utf8") as f:
         for line in f:
             row = json.loads(line)
@@ -34,6 +36,19 @@ def replay(args):
             if ended:
                 raise ValueError("unexpected data after the journal footer")
             from_runtime |= "session" in row or event == "connected"
+            if event == "run_profile":
+                for name, path in (
+                    ("profile_sha256", args.profile),
+                    ("ground_sha256", args.profile.parent / s["ground"]),
+                ):
+                    if row.get(name) is not None:
+                        source_files[name] = (
+                            sha256(path.read_bytes()).hexdigest() == row[name]
+                        )
+                if args.compare and not all(source_files.values()):
+                    raise ValueError(
+                        "replay requires the field profile and ground map deployed for this run"
+                    )
             if event == "connected" and row.get("mode", mode) != mode:
                 raise ValueError("trace and configuration use different modes")
             if event == "rehearsal_visit":
@@ -104,6 +119,7 @@ def replay(args):
             "compared": compared,
             "dropped": dropped,
             "changed_decisions": disagreements,
+            "source_files_match": source_files,
             "score": mission.score,
             "visits": len(visits),
             "phase": str(mission.phase),

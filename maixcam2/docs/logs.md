@@ -36,3 +36,5 @@ python3 main.py report runs/match-A.jsonl runs/match-B.jsonl --referee scores.js
 ```
 
 `report.md` 列出各轮起跑后时长、停车原因、访问和估分，附原始端点图链接。`rounds.json` 另含分阶段帧号、首绿用时、交付周期及误差统计。最长停轮只使用带独立编码器采样的读数，时间间隙超过 400 ms 时重新计段。完整日志要求有效结束记录且无丢行。实车正式场次从起跑就进入成功率分母，含中断和零分轮；首绿 P95 基于日志完整的成功样本。手填裁判分只进入有实际起跑记录的正式轮次。
+
+带摘要的实车日志在 `replay --compare` 时校验当时部署的配置与地面图。请从同一套相机部署包取这两份文件。去掉 `--compare` 可观察参数调整对旧场景的影响，输出含 `source_files_match`。

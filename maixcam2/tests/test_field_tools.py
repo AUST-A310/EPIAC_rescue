@@ -156,6 +156,35 @@ class FieldHandoffTest(unittest.TestCase):
             verify(app)["mismatches"], ["models/rehearse/model_vnpu.axmodel"]
         )
 
+    def test_replay_claim_requires_the_deployed_ground_map(self):
+        sample = runpy.run_path(str(ROOT / "examples/replay/generate.py"))
+        path = self.d / "replay.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "ground": "ground.json",
+                    "vision": {"width": 640, "height": 480},
+                    "mission": sample["MISSION"],
+                    "max_projection_error_m": 0.012,
+                }
+            )
+        )
+        self.ground.write_text(json.dumps(sample["GROUND"]))
+        trace = self.d / "events.jsonl"
+        trace.write_text(
+            json.dumps(
+                {
+                    "event": "run_profile",
+                    "source": "board",
+                    "profile_sha256": sha256(path.read_bytes()).hexdigest(),
+                    "ground_sha256": "0" * 64,
+                }
+            )
+            + "\n"
+        )
+        with self.assertRaisesRegex(ValueError, "deployed"):
+            main(["replay", str(path), str(trace), "--compare"])
+
     def test_rate_denominator_and_missing_encoder_intervals(self):
         def log(name, mode, source, *, scored=False, truncated=False):
             p = self.d / name
