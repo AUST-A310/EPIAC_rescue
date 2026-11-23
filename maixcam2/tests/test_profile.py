@@ -26,7 +26,12 @@ class ProfileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             path = folder / "settings.json"
-            (folder / "ground.json").write_text(json.dumps(sample["GROUND"]))
+            ground = dict(
+                sample["GROUND"],
+                mount_id="fixture",
+                check_regions={"near": 1, "center": 1, "gate": 1},
+            )
+            (folder / "ground.json").write_text(json.dumps(ground))
             settings = json.loads((ROOT / "config/match.template.json").read_text())
             settings["mission"] = sample["MISSION"]
             for g in settings["mission"]["gates"].values():
@@ -34,7 +39,11 @@ class ProfileTest(unittest.TestCase):
                 g.setdefault("depth_m", 0.36)
                 g.setdefault("ramp_m", 0.03)
             settings["vision"].update(
-                width=640, height=480, camera_lag_ms=12, model="test.mud"
+                width=640,
+                height=480,
+                camera_lag_ms=12,
+                model="test.mud",
+                mount_id="fixture",
             )
             settings["runtime"].update(
                 track_m=0.17,

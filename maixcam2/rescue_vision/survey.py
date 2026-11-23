@@ -142,20 +142,6 @@ def prepare_field(args):
         mode, False
     ):
         raise ValueError("firmware manifest purpose differs from requested field mode")
-    ground = _json(args.ground)
-    if not ground.get("mount_id") or ground["mount_id"] != cfg["vision"].get(
-        "mount_id"
-    ):
-        raise ValueError(
-            "use the same surveyed camera mount ID on the ground map and measured profile"
-        )
-    if not all(
-        ground.get("check_regions", {}).get(r, 0) > 0
-        for r in ("near", "center", "gate")
-    ):
-        raise ValueError(
-            "measure independent checkpoints at the nose, central array and gate"
-        )
     cfg["runtime"]["expected_profile_sha256"] = manifest["profile_sha256"]
     cfg["ground"] = os.path.relpath(args.ground.resolve(), args.output.parent.resolve())
     cfg["vision"]["model"] = os.path.relpath(

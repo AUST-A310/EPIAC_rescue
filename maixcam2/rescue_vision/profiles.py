@@ -18,11 +18,34 @@ def _vision(settings, profile):
     return cfg
 
 
-def _mission(settings, profile, mode="match"):
+def verify_survey(ground, vision):
+    """Ground-motion configurations bind the installed lens and the three working distances."""
+    mount = ground.get("mount_id")
+    if (
+        not isinstance(mount, str)
+        or not mount.strip()
+        or mount != vision.get("mount_id")
+    ):
+        raise ValueError(
+            "use the surveyed camera mount ID on both the ground map and vision profile"
+        )
+    counts = ground.get("check_regions")
+    regions = ("near", "center", "gate")
+    if not isinstance(counts, dict) or any(
+        type(counts.get(key)) is not int or counts[key] < 1 for key in regions
+    ):
+        raise ValueError(
+            "measure independent checkpoints at the nose, central array and gate"
+        )
+
+
+def _mission(settings, profile, mode="match", *, live=False):
     from .mission import Mission, MissionConfig
 
     calibration = _json((profile.parent / settings["ground"]).resolve())
-    if calibration.get("mount_id") != settings["vision"].get("mount_id"):
+    if live:
+        verify_survey(calibration, settings["vision"])
+    elif calibration.get("mount_id") != settings["vision"].get("mount_id"):
         raise ValueError(
             "ground map and vision configuration refer to different camera mounts"
         )
@@ -110,7 +133,7 @@ def _match_parts(settings, profile, vision, mode="match"):
     from .ax_segment import read_mud
 
     read_mud(vision["model"])
-    mission = _mission(settings, profile, mode)
+    mission = _mission(settings, profile, mode, live=True)
     vals = dict(settings["runtime"])
     if vals.pop("drive_only", False) or "rehearsal" in vals:
         raise ValueError("select the chassis operation through the profile mode")
