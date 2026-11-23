@@ -1,0 +1,34 @@
+name: C board interfaces
+on:
+  push:
+    paths: ['firmware/cboard/**', '.github/workflows/cboard.yml']
+  pull_request:
+    paths: ['firmware/cboard/**', '.github/workflows/cboard.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: firmware/cboard
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host interfaces and wire compatibility
+        run: |
+          cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build-host --parallel
+          ctest --test-dir build-host --output-on-failure
+      - name: Install Cortex-M toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Link all board profiles
+        run: |
+          for profile in default tb6612_raised drv8874_diagnostics; do
+            opts=()
+            if [[ "$profile" != default ]]; then opts+=("-DRESCUE_PROFILE=$PWD/profiles/$profile.h"); fi
+            cmake -S . -B "build-$profile" -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake -DCMAKE_BUILD_TYPE=Release "${opts[@]}"
+            cmake --build "build-$profile" --parallel
+            arm-none-eabi-size "build-$profile/rescue.elf"
+          done

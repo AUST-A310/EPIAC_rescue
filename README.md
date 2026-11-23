@@ -6,6 +6,12 @@
 
 **当前阶段为首台样车设计，基线日期为 2026-11-22。** 车身采用低重心双轮差速布局，两台 MG513X 配 60 mm 橡胶轮；大疆 C 板负责运动控制，MaixCAM2 4GB 负责车载视觉与决策。居中车头用固定净宽的开放导片和单轴竖推板，将一件目标沿地面送入本方对应半区。各页标明选型、计算假设和实测放行条件。
 
+## C 板固件与联调
+
+[固件、构建与接口索引](firmware/cboard/README.md) · [实车引脚表](firmware/cboard/docs/board.md) · [Maix 双向协议](firmware/cboard/docs/protocol.md) · [上板与赛前检查](firmware/cboard/docs/commissioning.md)
+
+现车沿用 TB6612 接线。按实测车头，左轮为 B/E2/TIM8，右轮为 A/E1/TIM1。新固件支持该映射及规划中的双 DRV8874，另提供 STS3215 推杆、原点开关和 ADS1015 采样接口。默认镜像用于禁能诊断。
+
 ## 设计与验证
 
 | 队员要解决的问题 | 入口 |
