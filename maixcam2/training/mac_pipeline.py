@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -46,6 +47,51 @@ def docker_runtime(requested):
     )
 
 
+def verify_deploy(job, deploy):
+    """Inspect the actual compiled graph input and five float outputs before publishing it."""
+    import onnx
+
+    from rescue_vision.ax_segment import read_mud, tensor_layout
+    from rescue_vision.offline import model_identity
+
+    mud = deploy / "rescue.mud"
+    descriptor = read_mud(mud)
+    hashes, _ = model_identity(mud, "yolo11_seg")
+    if (
+        hashes[descriptor["basic"]["model_npu"]]
+        == hashes[descriptor["basic"]["model_vnpu"]]
+    ):
+        raise ValueError("NPU2 and NPU1 outputs must be distinct compiled binaries")
+    shape = json.loads((job / "outputs.json").read_text())["stride8"]
+    width, height = int(shape[3]) * 8, int(shape[2]) * 8
+    classes = len(descriptor["extra"]["labels"].split(","))
+    for key in ("model_npu", "model_vnpu"):
+        path = deploy / descriptor["basic"][key]
+        model = onnx.load(path, load_external_data=False)
+        inputs = model.graph.input
+        if model.producer_name != "Pulsar2" or len(inputs) != 1:
+            raise ValueError(
+                f"{path.name}: expected a single input on a compiled Pulsar2 graph"
+            )
+        inlet = inputs[0].type.tensor_type
+        if (
+            inputs[0].name != "images"
+            or inlet.elem_type != onnx.TensorProto.UINT8
+            or [d.dim_value for d in inlet.shape.dim] != [1, height, width, 3]
+        ):
+            raise ValueError(
+                f"{path.name}: expected native-size NHWC uint8 camera input"
+            )
+        outputs = []
+        for node in model.graph.output:
+            typed = node.type.tensor_type
+            if typed.elem_type != onnx.TensorProto.FLOAT:
+                raise ValueError(f"{path.name}: expected FLOAT32 output {node.name}")
+            outputs.append((node.name, tuple(d.dim_value for d in typed.shape.dim)))
+        # Native names can be compiler-generated. Runtime resolves these exact shapes identically.
+        tensor_layout(outputs, width, height, classes)
+
+
 def compile_job(job, runtime="auto"):
     job = job.resolve()
     for name in (
@@ -55,11 +101,15 @@ def compile_job(job, runtime="auto"):
         "vnpu.json",
         "calibration.tar",
         "classes.json",
+        "outputs.json",
     ):
         if not (job / name).is_file():
             raise ValueError(f"missing compilation input {name}")
     if (job / "deploy").exists():
         raise FileExistsError(job / "deploy")
+    for name, mode in (("npu", "NPU2"), ("vnpu", "NPU1")):
+        if json.loads((job / f"{name}.json").read_text())["npu_mode"] != mode:
+            raise ValueError(f"{name}.json must use {mode}")
     kind, executable = docker_runtime(runtime)
     if kind == "docker":
         prefix = [executable]
@@ -98,18 +148,23 @@ def compile_job(job, runtime="auto"):
         env=env,
     )
     if kind == "lima":
-        run(
-            [
-                executable,
-                "copy",
-                "-r",
-                "epi-rescue:" + mount + "/deploy",
-                str(job / "deploy"),
-            ],
-            env=env,
-        )
-        # Remove only this command's UUID-named scratch directory, after a successful copy.
-        run(
+        # Publish on the host only after SCP has completed and both binaries have been validated.
+        with tempfile.TemporaryDirectory(dir=job) as temp:
+            downloaded = Path(temp) / "deploy"
+            run(
+                [
+                    executable,
+                    "copy",
+                    "-r",
+                    "epi-rescue:" + mount + "/deploy",
+                    downloaded,
+                ],
+                env=env,
+            )
+            verify_deploy(job, downloaded)
+            downloaded.rename(job / "deploy")
+        # A housekeeping failure cannot invalidate an already verified local deployment.
+        cleanup = subprocess.run(
             [
                 executable,
                 "shell",
@@ -120,11 +175,16 @@ def compile_job(job, runtime="auto"):
                 "--",
                 mount,
             ],
+            check=False,
             env=env,
         )
-    from rescue_vision.ax_segment import read_mud
-
-    read_mud(job / "deploy" / "rescue.mud")
+        if cleanup.returncode:
+            print(
+                f"Validated models are local. Guest scratch remains at {mount}",
+                file=sys.stderr,
+            )
+    else:
+        verify_deploy(job, job / "deploy")
     return job / "deploy"
 
 

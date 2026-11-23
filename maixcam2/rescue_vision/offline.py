@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from hashlib import sha256
 from pathlib import Path
 
@@ -46,6 +47,49 @@ def _load(path, backend, colour):
     return native
 
 
+def model_identity(model, backend):
+    """Return hashes for the deployed package and verify its source if the exporter recorded one."""
+    from .ax_segment import read_mud
+
+    files = [model]
+    expected = {}
+    if backend == "yolo11_seg":
+        descriptor = read_mud(model)
+        extra = descriptor["extra"]
+        keys = ("source_pt_sha256", "source_onnx_sha256", "npu_sha256", "vnpu_sha256")
+        origin = {key: extra[key] for key in keys if key in extra} or None
+        for name in ("npu", "vnpu"):
+            file = model.parent / descriptor["basic"][f"model_{name}"]
+            files.append(file)
+            expected[f"{name}_sha256"] = file.name
+    else:
+        files.extend(model.with_name(name) for name in ("classes.json", "outputs.json"))
+        meta = model.with_name("provenance.json")
+        keys = ("source_pt_sha256", "source_onnx_sha256")
+        origin = None
+        if meta.is_file():
+            origin = json.loads(meta.read_text())
+            if not isinstance(origin, dict):
+                raise ValueError("invalid source fingerprint document")
+            files.append(meta)
+        expected["source_onnx_sha256"] = model.name
+    hashes = {file.name: sha256(file.read_bytes()).hexdigest() for file in files}
+    if origin is None:
+        return hashes, None
+    if (
+        not isinstance(origin, dict)
+        or set(origin) != set(keys)
+        or not all(
+            isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+            for value in origin.values()
+        )
+    ):
+        raise ValueError("incomplete source fingerprint in deployed model")
+    if any(origin[key] != hashes[filename] for key, filename in expected.items()):
+        raise ValueError("deployed model data differs from its source fingerprint")
+    return hashes, origin["source_pt_sha256"]
+
+
 def evaluate_images(vision, images, destination, session=None):
     """Save raw per-instance local masks with source identity, class unions and filtered scenes."""
     import cv2
@@ -56,17 +100,10 @@ def evaluate_images(vision, images, destination, session=None):
         raise ValueError("saved-image model evaluation requires yolo11_seg or onnx_cpu")
     detector, colour = open_detector(vision)
     model = Path(vision["model"])
-    files = [model]
-    if backend == "yolo11_seg":
-        from .ax_segment import read_mud
-
-        basic = read_mud(model)["basic"]
-        files += [model.parent / basic[key] for key in ("model_npu", "model_vnpu")]
-    else:
-        files += [model.with_name(name) for name in ("classes.json", "outputs.json")]
-    model_hashes = {file.name: sha256(file.read_bytes()).hexdigest() for file in files}
+    model_hashes, source_pt = model_identity(model, backend)
     inference = {
         "model_sha256": model_hashes,
+        "source_pt_sha256": source_pt,
         "conf": detector.conf,
         "iou": detector.iou,
         "mask_threshold": detector.mask_threshold,

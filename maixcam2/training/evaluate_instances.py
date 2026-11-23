@@ -58,9 +58,10 @@ def score_frame(truth, predicted, threshold):
     scores = {}
     for label in CLASSES:
         refs = [m for name, m in truth if name == label]
-        pred = sorted(
-            ((p, m) for name, p, m in predicted if name == label), key=lambda a: -a[0]
-        )
+        all_pred = [(p, m) for name, p, m in predicted if name == label]
+        # Ultralytics excludes empty masks before returning an instance. Keep the same
+        # count for AX; record its empty raw candidates separately for review.
+        pred = sorted(((p, m) for p, m in all_pred if m.any()), key=lambda a: -a[0])
         used, overlaps = set(), []
         merges = 0
         for _, mask in pred:
@@ -90,6 +91,7 @@ def score_frame(truth, predicted, threshold):
             "fn": len(refs) - len(used),
             "matched_iou_sum": sum(overlaps),
             "merged_predictions": merges,
+            "empty_raw_masks": len(all_pred) - len(pred),
         }
     danger = [m for name, m in truth if name == "hazard"]
     free = [m for name, _, m in predicted if name == "free"]
@@ -105,15 +107,26 @@ def score_frame(truth, predicted, threshold):
     }
 
 
-def summarize(rows):
+def summarize(rows, *, captures_raw=True):
     result = {}
     for label in CLASSES:
         sums = {
             k: sum(row["classes"][label][k] for row in rows)
-            for k in ("tp", "fp", "fn", "matched_iou_sum", "merged_predictions")
+            for k in (
+                "tp",
+                "fp",
+                "fn",
+                "matched_iou_sum",
+                "merged_predictions",
+                "empty_raw_masks",
+            )
         }
         tp, fp, fn = (sums[k] for k in ("tp", "fp", "fn"))
         iou = sums.pop("matched_iou_sum")
+        if not captures_raw:
+            sums["empty_raw_masks"] = (
+                None  # Ultralytics.predict has already discarded these candidates.
+            )
         result[label] = {
             **sums,
             "precision": tp / (tp + fp) if tp + fp else None,
@@ -190,7 +203,15 @@ def evaluate(dataset, folder, *, threshold=0.5, weights=None, conf=None, iou=Non
     model = None
     if weights and metadata["mask_threshold"] != 127:
         raise ValueError("paired PT masks require a board mask_threshold of 127")
+    pt_digest = None
     if weights:
+        pt_digest = sha256(weights.read_bytes()).hexdigest()
+        if not metadata.get("source_pt_sha256"):
+            raise ValueError(
+                "model has no source PT fingerprint; omit --weights for standalone scoring"
+            )
+        if pt_digest != metadata["source_pt_sha256"]:
+            raise ValueError("supplied PT differs from the deployed model source")
         from ultralytics import YOLO
 
         model = YOLO(str(weights))
@@ -220,11 +241,14 @@ def evaluate(dataset, folder, *, threshold=0.5, weights=None, conf=None, iou=Non
             errors = {
                 label: {
                     key: counts[key]
-                    for key in ("fp", "fn", "merged_predictions")
+                    for key in ("fp", "fn", "merged_predictions", "empty_raw_masks")
                     if counts[key]
                 }
                 for label, counts in frame["classes"].items()
-                if any(counts[k] for k in ("fp", "fn", "merged_predictions"))
+                if any(
+                    counts[k]
+                    for k in ("fp", "fn", "merged_predictions", "empty_raw_masks")
+                )
             }
             if errors or frame["hazard_pixels_predicted_free"]:
                 cases[engine].append(
@@ -240,13 +264,19 @@ def evaluate(dataset, folder, *, threshold=0.5, weights=None, conf=None, iou=Non
     return {
         "mask_match_iou": threshold,
         "inference": metadata,
-        "pt_sha256": sha256(weights.read_bytes()).hexdigest() if weights else None,
+        "pt_sha256": pt_digest,
         "pt_conf": conf,
         "pt_nms_iou": iou,
         "results": {
             engine: {
-                "overall": summarize([r for grp in groups.values() for r in grp]),
-                "sessions": {key: summarize(value) for key, value in groups.items()},
+                "overall": summarize(
+                    [r for grp in groups.values() for r in grp],
+                    captures_raw=engine != "pt",
+                ),
+                "sessions": {
+                    key: summarize(value, captures_raw=engine != "pt")
+                    for key, value in groups.items()
+                },
                 "review_frames": cases[engine],
             }
             for engine, groups in grouped.items()

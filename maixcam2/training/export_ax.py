@@ -5,6 +5,7 @@ import json
 import shutil
 import tarfile
 import tempfile
+from hashlib import sha256
 from pathlib import Path
 
 from dataset import CLASSES, check_image
@@ -164,7 +165,19 @@ def prepare(weights, images, dest, width, height):
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         out = Path(temp) / "export"
         out.mkdir()
-        shapes = export_onnx(YOLO(str(weights)), out / "rescue.onnx", width, height)
+        # Train and export may be launched separately while another run is updating best.pt.
+        # Bind the exact bytes read by YOLO to the emitted graph.
+        checkpoint = Path(temp) / "source.pt"
+        shutil.copyfile(weights, checkpoint)
+        source_pt = sha256(checkpoint.read_bytes()).hexdigest()
+        graph = out / "rescue.onnx"
+        shapes = export_onnx(YOLO(str(checkpoint)), graph, width, height)
+        provenance = {
+            "source_pt_sha256": source_pt,
+            "source_onnx_sha256": sha256(graph.read_bytes()).hexdigest(),
+        }
+        (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+
         with tarfile.open(out / "calibration.tar", "w") as tar:
             for i, p in enumerate(imgs):
                 check_image(p, (width, height))

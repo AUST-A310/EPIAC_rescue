@@ -125,7 +125,9 @@ python3 -m rescue_vision.offline config/match.template.json review-int8 prepared
 
 报告按整场、各场次和各类列出 TP、FP、FN、精确率、召回率、已匹配实例的平均 mask IoU、预测粘连数和危险品像素被预测成通行地面的数量。同类按置信度从高到低与剩余真值逐一配对，默认 mask IoU 至少 0.5；某一预测覆盖两个真值各一半以上会计一次粘连。PT 的阈值用板端配置的 `conf/iou`。脚本核对完整测试清单和哈希，重排输入文件的顺序不影响配对。相邻帧、舵机动作或目标完全入区仍需按比赛过程另行验收。
 
-只有 ONNX 时也能在 Mac 或带 OpenCV DNN 的 MaixCAM2 上复测同一套解码。把 `rescue.onnx`、`classes.json`、`outputs.json` 放在同一目录，创建例如 `config/onnx-observe.json`：
+导出时 `provenance.json` 保存源 PT 与 ONNX 文件的 SHA-256。双编译时先核对 ONNX，再将源指纹和两个 AX 文件的指纹写入 `rescue.mud`。离线推理核对实际文件，使用 `--weights` 配对时还会核对 PT 指纹。旧模型及旧记录可省略 `--weights` 独立评分。准备量化对照时，从要比较的 PT 重新导出和编译。全零掩膜的候选框按类计入 `empty_raw_masks`，与 Ultralytics 使用相同的有效实例口径。PT 接口已经丢弃空候选，报告中该计数为 `null`。车辆遇到这类空掩膜仍使用不确定观察处理。
+
+只有 ONNX 时也能在 Mac 或带 OpenCV DNN 的 MaixCAM2 上复测同一套解码。把 `rescue.onnx`、`classes.json`、`outputs.json` 和导出时生成的 `provenance.json` 放在同一目录，创建例如 `config/onnx-observe.json`：
 
 ```json
 {"vision":{"backend":"onnx_cpu","model":"../ax-job/rescue.onnx","width":384,"height":288,"conf":0.45,"iou":0.45}}
@@ -147,6 +149,12 @@ CPU 输入为 RGB、NCHW、FP32 除以 255，五输出转成与 NPU 相同的布
 - `Detection.outline` 是原图像素中的实例外边界，区的凹角会保留。物块 `foot` 取该实例下部约 20% 的可见轮廓，作为接地位置证据；隐藏的背侧边和实际占地还需使用实物尺寸及地面标定。洞、触边、碎片、物块预测互相重叠等会降低可信度。精确凹多边形或全前景小格可证明局部地面可通行，孔和未观察区保留为未知。
 - `vision.lab_thresholds` 在 NPU 模式下可为四种材料设置颜色复核。相应颜色的像素与实例重叠比例须达到 `min_lab_fraction`（默认 0.45），否则实例标记为 `precise=false`。显色且未获 NPU 解释的危险品色斑也作为不确定障碍上报。单独的 `lab` 模式输出颜色观察，可用于架空对中。颜色相同的物资区、医疗区以及另一台车，需要实例识别和场地语义共同判断。
 - `paint_overlay(rgb,detections)` 返回独立的 RGB 叠加图。绿色外轮廓代表本次实例通过几何及已启用的颜色检查，橙色表示不确定，蓝色下缘是接地证据。`precise=true` 也不能替代实物尺寸、正确队区、退出后的多帧确认和赛场实测。
+
+## Mac 工具链实测记录
+
+2026-11-24 在 M3 MacBook Air 上用 20 张训练图、4 张验证图和 4 张测试图跑通了一整轮。三组分别来自不同的合成几何图案场次。随机初始化训练一个 epoch 得到 PT，复导出的 ONNX 与送入芯片编译器的文件逐字节一致。官方 Pulsar2 6.0（提交 `48520c11`）在本机 Lima/Rosetta 环境完成 NPU2 和 NPU1 编译，两份文件分别为 3,067,115 和 3,216,359 字节。两个已编译图均经解析确认，输入为 `uint8 [1,288,384,3]`，输出为上表所列的五个 float32 张量。两种模式均通过编译器指令级检查。
+
+另将一张留出合成 RGB 图通过 `pulsar2 run` 输入已编译的 NPU2。取回五个输出，与相同输入的浮点 ONNX 逐张量比较，最低余弦相似度为 0.999968。同帧在置信度 0.35 下输出零个实例。队内实物识别、底盘联动和板上延时需用实际比赛模型和 MaixCAM2 分别验收。本地烟测样例的目录为 `~/Library/Application Support/EPIAC-rescue/verification/synthetic-seg-384x288/`，其中 `deploy/`、合成测试图、源权重指纹和编译日志仅供无动力加载核验。[AX620E 官方模拟器说明](https://pulsar2-docs.readthedocs.io/en/latest/user_guides_quick/quick_start_ax620e.html)
 
 ## 上车验收记录
 
