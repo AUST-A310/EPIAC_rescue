@@ -148,6 +148,10 @@ class FieldHandoffTest(unittest.TestCase):
         self.assertFalse(verify(app)["mismatches"])
         observation = json.loads((app / "config/observe.json").read_text())
         self.assertEqual(observation["mode"], "observe")
+        self.assertEqual(
+            json.loads((app / "launch.json").read_text())["args"][:2],
+            ["observe", "config/observe.json"],
+        )
         self.assertTrue((app / "config" / observation["vision"]["model"]).is_file())
         self.assertNotIn("runtime", observation)
         with redirect_stdout(StringIO()):

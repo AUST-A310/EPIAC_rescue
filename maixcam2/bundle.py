@@ -94,6 +94,14 @@ def build(output, fields=(), *, observe_model=None, image_size=(384, 288)):
         if files.keys() & bound.keys():
             raise ValueError("only one prepared profile per operating mode")
         files.update(bound)
+    # MaixVision opens a passive preview of the model that travelled with this kit.
+    for name in ("observe", "rehearse", "match"):
+        config = f"config/{name}.json"
+        if config in files:
+            launcher = json.loads(files["launch.json"])
+            launcher["args"][1] = config
+            files["launch.json"] = (json.dumps(launcher, indent=2) + "\n").encode()
+            break
     rev = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=root,

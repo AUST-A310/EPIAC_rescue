@@ -67,7 +67,7 @@ export LIMA_HOME="$HOME/.epi-rescue-lima"
 "$RESCUE_PY" training/mac_pipeline.py all "$FIELD/prepared/dataset.yaml" "$FIELD/train-01" --epochs 100 --runtime lima
 ```
 
-训练结束后可先生成专用观察包，直接查看真实 NPU 输出与推理延时。默认原图尺寸为 384×288，其他训练尺寸通过 `--input-size 宽 高` 指定。
+训练结束后可先生成专用观察包，直接查看真实 NPU 输出与推理延时。MaixVision 运行这个包的整个项目即可预览所带的模型。默认原图尺寸为 384×288，其他训练尺寸通过 `--input-size 宽 高` 指定。
 
 ```sh
 # Mac
