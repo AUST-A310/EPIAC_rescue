@@ -67,6 +67,16 @@ export LIMA_HOME="$HOME/.epi-rescue-lima"
 "$RESCUE_PY" training/mac_pipeline.py all "$FIELD/prepared/dataset.yaml" "$FIELD/train-01" --epochs 100 --runtime lima
 ```
 
+训练结束后可先生成专用观察包，直接查看真实 NPU 输出与推理延时。默认原图尺寸为 384×288，其他训练尺寸通过 `--input-size 宽 高` 指定。
+
+```sh
+# Mac
+"$RESCUE_PY" bundle.py "$FIELD/observe-kit.zip" --observe-model "$FIELD/train-01/ax-job/deploy/rescue.mud"
+# 将解压目录传到相机后
+python3 main.py observe config/observe.json runs/ax-preview --count 100 --save-overlays --display
+python3 main.py doctor config/observe.json --only camera --report runs/ax-camera.json
+```
+
 取 `$FIELD/train-01/ax-job/deploy/rescue.mud` 及同目录两份 AXMODEL。在板上用相同留出图检查每类实例和区域掩膜，再用真实相机 `observe` 看动态帧龄。优先查危险品漏检、两个绿块粘连、半区判反、坡脚和物块边缘被判作自由地面。按类对照 PT/INT8 的命令、标注顺序、编译恢复和仅观察的 CPU 路径见[模型手册](models.md)。
 
 ## 4. 把实测值装进同一套双板配置
@@ -84,8 +94,8 @@ open "$FIELD/survey.html"
 
 ```sh
 CBOARD="$HOME/workspace/EPIAC_rescue/firmware/cboard"
-BENCH="$HOME/workspace/smart_rescue_bench/host"
-export PATH="$BENCH/.venv/bin:$BENCH/source/04_code/.local/toolchains/arm-gnu-15.3.rel2/bin:$PATH"
+BOARD_TOOLS="$RESCUE_TOOLS/cboard"
+export PATH="$BOARD_TOOLS/venv/bin:$BOARD_TOOLS/arm-gnu-15.3.rel2/bin:$PATH"
 "$RESCUE_PY" "$CBOARD/tools/match_profile.py" template --mode rehearsal > "$FIELD/wheels.json"
 # 填好 wheels.json 后执行
 "$RESCUE_PY" "$CBOARD/tools/match_profile.py" build "$FIELD/wheels.json" "$FIELD/wheels.h" \
@@ -98,7 +108,7 @@ cmake --build "$FIELD/arm-rehearsal"
 在这台 Mac 上，pyOCD 及 STM32F4 设备包已有本机安装。用新建的备份目录双读 1 MiB 用户 Flash 并比对。烧录阶段保持 VM 断开、C 板单独供电。示例中构建目录来自同一套 HEX/BIN，pyOCD 的 compare 会读目标 Flash 并逐字节比较。切换 diagnostic 或 raised 时，将命令中的文件名换为同次发布的一对文件。
 
 ```sh
-PACK="$BENCH/source/04_code/.local/cmsis_packs/Keil.STM32F4xx_DFP.3.1.1.pack"
+PACK="$BOARD_TOOLS/Keil.STM32F4xx_DFP.3.1.1.pack"
 pyocd list --no-config
 (
   set -e

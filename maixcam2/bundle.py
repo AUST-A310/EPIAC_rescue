@@ -19,17 +19,21 @@ def _field_files(path):
     mode = profile.get("mode", "match")
     if mode not in ("rehearse", "match"):
         raise ValueError("expected a prepared field profile")
-    fingerprint = profile.get("runtime", {}).get("expected_profile_sha256")
-    if (
-        not isinstance(fingerprint, str)
-        or len(fingerprint) != 64
-        or any(x not in "0123456789abcdef" for x in fingerprint)
-    ):
-        raise ValueError("prepare-field must bind the measured C-board identity first")
+    from rescue_vision.profiles import _match_parts, _vision
+
+    _match_parts(profile, path, _vision(profile, path), mode)
     mud = (path.parent / profile["vision"]["model"]).resolve()
     ground = (path.parent / profile["ground"]).resolve()
+    profile["ground"] = f"../ground/{mode}.json"
+    return {
+        **_model_files(mud, profile, mode),
+        f"ground/{mode}.json": ground.read_bytes(),
+    }
+
+
+def _model_files(mud, profile, mode):
     descriptor = read_mud(mud)
-    files = {f"ground/{mode}.json": ground.read_bytes()}
+    files = {}
     for key in ("model_npu", "model_vnpu"):
         src = mud.parent / descriptor["basic"][key]
         # The descriptor is rewritten so trained packages never depend on the Mac directory tree.
@@ -39,7 +43,6 @@ def _field_files(path):
     contents = StringIO()
     descriptor.write(contents)
     files[f"models/{mode}/rescue.mud"] = contents.getvalue().encode()
-    profile["ground"] = f"../ground/{mode}.json"
     profile["vision"]["model"] = f"../models/{mode}/rescue.mud"
     files[f"config/{mode}.json"] = (
         json.dumps(profile, ensure_ascii=False, indent=2) + "\n"
@@ -47,7 +50,8 @@ def _field_files(path):
     return files
 
 
-def build(output, fields=()):
+def build(output, fields=(), *, observe_model=None, image_size=(384, 288)):
+    """Add an observation-only trained model before field geometry is available."""
     root = ROOT
     app = [
         root / n for n in ("main.py", "launch.json", "README.md", "config/bench.json")
@@ -67,6 +71,24 @@ def build(output, fields=()):
         raise ValueError("matching C-board SDK missing")
     files = {str(p.relative_to(root)): p.read_bytes() for p in app}
     files.update({"rescue_cboard/" + p.name: p.read_bytes() for p in sdk})
+    if observe_model is not None:
+        from rescue_vision.perception import validate_vision
+
+        w, h = image_size
+        vision = {
+            "backend": "yolo11_seg",
+            "model": str(observe_model),
+            "width": w,
+            "height": h,
+            "fps": 30,
+            "camera_lag_ms": None,
+        }
+        validate_vision(vision, mode="observe")
+        files.update(
+            _model_files(
+                observe_model, {"mode": "observe", "vision": vision}, "observe"
+            )
+        )
     for path in fields:
         bound = _field_files(path)
         if files.keys() & bound.keys():
@@ -111,5 +133,20 @@ if __name__ == "__main__":
         default=[],
         help="prepared rehearse or match profile with local artifacts",
     )
+    p.add_argument(
+        "--observe-model",
+        type=Path,
+        help="add a MUD and both AX binaries for passive NPU testing",
+    )
+    p.add_argument(
+        "--input-size",
+        type=int,
+        nargs=2,
+        default=(384, 288),
+        metavar=("WIDTH", "HEIGHT"),
+        help="native frame dimensions of the observation-only model",
+    )
     a = p.parse_args()
-    print(build(a.output, a.field))
+    print(
+        build(a.output, a.field, observe_model=a.observe_model, image_size=a.input_size)
+    )

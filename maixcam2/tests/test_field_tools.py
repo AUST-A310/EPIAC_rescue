@@ -141,11 +141,15 @@ class FieldHandoffTest(unittest.TestCase):
             main(command)
             main(["check-profile", str(output)])
         zip_path = self.d / "build.zip"
-        bundle.build(zip_path, [output])
+        bundle.build(zip_path, [output], observe_model=mud, image_size=(640, 480))
         with ZipFile(zip_path) as z:
             z.extractall(self.d / "copy")
         app = self.d / "copy/rescue-maixcam2"
         self.assertFalse(verify(app)["mismatches"])
+        observation = json.loads((app / "config/observe.json").read_text())
+        self.assertEqual(observation["mode"], "observe")
+        self.assertTrue((app / "config" / observation["vision"]["model"]).is_file())
+        self.assertNotIn("runtime", observation)
         with redirect_stdout(StringIO()):
             main(["check-profile", str(app / "config/rehearse.json")])
         self.assertTrue((app / "config/match.template.json").is_file())

@@ -182,6 +182,8 @@ def live_run(args):
         mission, cfg, options = _match_parts(s, args.profile, v, args.cmd)
     else:
         validate_vision(v, mode="align")
+        if s.get("mode") not in (None, "align"):
+            raise ValueError("align requires a raised-wheel alignment profile")
         if not 20 < args.track_mm < 400:
             raise ValueError("enter measured wheel track in mm")
         mission = BenchAlign(**s.get("align", {}))
