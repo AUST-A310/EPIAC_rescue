@@ -314,6 +314,7 @@ class PerceptionTest(unittest.TestCase):
                 "height": 64,
             }
             (root / "test.json").write_text(json.dumps({"vision": cfg}))
+            cv2.imwrite(str(root / "real-scene.jpg"), np.zeros((64, 96, 3), np.uint8))
             dst = root / "held-out"
             offline_main(
                 [str(root / "test.json"), str(dst), str(root / "real-scene.jpg")]

@@ -1,4 +1,8 @@
+# Verified training, export and CPU inference on arm64 macOS with Python 3.12.
 ultralytics==8.3.161
-onnx>=1.16,<2
-onnxruntime>=1.19,<2
-torch>=2.6,<3
+torch==2.15.0
+torchvision==0.29.2
+numpy==2.2.6
+opencv-python==5.1.0.95
+onnx==1.23.2
+onnxruntime==1.32.0

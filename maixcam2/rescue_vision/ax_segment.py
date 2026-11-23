@@ -272,3 +272,92 @@ class AxSegment:
             iou_th,
             mask_threshold,
         )
+
+
+def read_onnx_package(path, width, height):
+    """Validate the CPU export and shape/class manifests without loading accelerator bindings."""
+    import json
+
+    path = Path(path)
+    if path.suffix.lower() != ".onnx" or not path.is_file() or path.stat().st_size <= 0:
+        raise ValueError("onnx_cpu needs the raw ONNX export")
+    labels = tuple(json.loads(path.with_name("classes.json").read_text()))
+    if labels != LABELS[:-1]:
+        raise ValueError(
+            "ONNX classes.json differs from the exported competition labels"
+        )
+    shapes = json.loads(path.with_name("outputs.json").read_text())
+    nhwc = []
+    for name, shape in shapes.items():
+        if not isinstance(shape, list) or len(shape) != (
+            3 if name == "coefficients" else 4
+        ):
+            raise ValueError("invalid raw ONNX shape manifest")
+        reordered = (
+            (shape[0], shape[2], shape[1])
+            if name == "coefficients"
+            else (shape[0], shape[2], shape[3], shape[1])
+        )
+        nhwc.append((name, reordered))
+    layout = tensor_layout(nhwc, width, height, len(labels))
+    if any(role != name for role, name in layout.items()):
+        raise ValueError("raw ONNX output names differ from shape manifest")
+    return labels
+
+
+class OnnxSegment:
+    """Portable CPU path for the same five raw tensors. Input is packed RGB888."""
+
+    def __init__(self, path, width, height):
+        import cv2
+
+        self.width, self.height = width, height
+        self.labels = read_onnx_package(path, width, height)
+        self.net = cv2.dnn.readNetFromONNX(str(path))
+        self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+        self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+        self.names = ("stride8", "stride16", "stride32", "prototype", "coefficients")
+        if set(self.net.getUnconnectedOutLayersNames()) != set(self.names):
+            raise ValueError("expected the five named raw outputs from export_ax.py")
+
+    def input_width(self):
+        return self.width
+
+    def input_height(self):
+        return self.height
+
+    def forward_rgb(self, rgb):
+        """Use float32 RGB divided by 255, with no resize, crop or channel swap."""
+        import numpy as np
+
+        if rgb.dtype != np.uint8 or rgb.shape != (self.height, self.width, 3):
+            raise ValueError(
+                "ONNX input must match the native camera dimensions and RGB888"
+            )
+        nchw = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32)
+        self.net.setInput(nchw / np.float32(255.0), "images")
+        values = self.net.forward(list(self.names))
+        return {
+            name: value.transpose(0, 2, 1)
+            if name == "coefficients"
+            else value.transpose(0, 2, 3, 1)
+            for name, value in zip(self.names, values)
+        }
+
+    def detect(self, image, *, conf_th, iou_th, mask_threshold):
+        import numpy as np
+
+        if (image.width(), image.height()) != (self.width, self.height):
+            raise ValueError("camera size differs from ONNX configuration")
+        rgb = np.frombuffer(image.to_bytes(), dtype=np.uint8).reshape(
+            self.height, self.width, 3
+        )
+        return decode(
+            self.forward_rgb(rgb),
+            self.width,
+            self.height,
+            len(self.labels),
+            conf_th,
+            iou_th,
+            mask_threshold,
+        )

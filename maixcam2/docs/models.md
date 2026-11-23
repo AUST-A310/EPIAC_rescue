@@ -62,18 +62,33 @@ python3 -m rescue_vision.colour evaluate --predictions review-green --truth hand
 
 ## 训练、导出和部署
 
-在工作站创建单独的环境，安装 `training/requirements.txt`。`split.json` 的 `train`、`val`、`test` 各放一组互不重复的场次目录名。例 `{"train":["day1-green","day1-full"],"val":["day2-red"],"test":["day3-blue"]}`。`dataset.py` 会检查多边形、显式负样本、场次重复和跨组完全相同的图像，输出类计数与可直接训练的 YAML。
+这台 Apple Silicon Mac 使用 Python 3.12 原生训练，AX620E 编译使用同机的 Lima 虚拟机与官方 Pulsar2 6.0 镜像。工具存放在当前用户的应用支持目录。新 Mac 可执行 `python3.12 training/setup_mac.py`。首次需要联网下载约 5.48 GB 的 AX 官方文件及 Ubuntu 镜像，Lima 为这一个项目保留 6 GiB 内存和最高 40 GiB 的稀疏虚拟磁盘。退出使用后可通过下面的停止命令释放内存。[官方镜像](https://huggingface.co/AXERA-TECH/Pulsar2/tree/main/6.0) · [Lima Rosetta](https://lima-vm.io/docs/config/multi-arch/)
 
 ```sh
-python3 training/dataset.py sessions split.json prepared-dataset
-yolo segment train model=yolo11n-seg.yaml pretrained=False data=prepared-dataset/dataset.yaml imgsz=384 rect=True fliplr=0.0 hsv_h=0.0 overlap_mask=False project=runs/train name=rescue
-yolo segment val model=runs/train/rescue/weights/best.pt data=prepared-dataset/dataset.yaml split=test imgsz=384 rect=True
-python3 training/export_ax.py runs/train/rescue/weights/best.pt prepared-dataset/images/train ax-job --width 384 --height 288
+tools="$HOME/Library/Application Support/EPIAC-rescue"
+py="$tools/train-venv/bin/python"
+export LIMA_HOME="$HOME/.epi-rescue-lima"
+"$tools/lima-2.3/bin/limactl" start --tty=false epi-rescue
+"$py" training/mac_pipeline.py doctor
 ```
 
-以上从模型结构 YAML 和随机权重开始训练。`rect=True` 配合统一 4:3 原图，导出时显式指定宽、高。设置 `overlap_mask=False` 允许区内物体与区域两类实例共存，关闭左右翻转和色调旋转以保留队色、物体色相与现场方位。若选择其他输入尺寸，采集、模型导出、相机配置与地面标定的尺寸必须一致。保存 `split-report.json`、所用权重和所有训练参数以便复测。
+把不同拍摄场次分别放入 `sessions/<场次>/images/` 和同名 `labels/`。用 `split.json` 列出各自归属，例如 `{"train":["day1-green","day1-full"],"val":["day2-red"],"test":["day3-blue"]}`。默认采集、训练、导出使用 384×288。准备程序逐图解码，拒绝其他尺寸、未展开的 EXIF 旋转以及跨组重复图；`split-report.json` 保存场次、文件和 SHA-256。每个分组保留至少一个独立场次。INT8 标定需要至少 20 张训练组原图。
 
-把整个 `ax-job/` 复制或挂载到 Sipeed 文档指定的 Pulsar2 **Linux** 环境。在该环境执行 `python3 ax-job/compile_ax.py`。将 `ax-job/deploy/` 中三个文件一起复制到板上 `maixcam2/models/`。在配置 `vision.model` 指向 `../models/rescue.mud`，`vision.backend` 设为 `yolo11_seg`。先运行 `observe` 保存原场景的 `frames.jsonl` 和叠加图，核对类序和掩膜位置。[MaixCAM2 官方 AX620E 编译说明](https://wiki.sipeed.com/maixpy/doc/en/ai_model_converter/maixcam2.html) · [MaixPy 分割推理示例](https://wiki.sipeed.com/maixpy/doc/en/vision/segmentation.html)
+```sh
+"$py" training/dataset.py sessions split.json prepared-dataset
+"$py" training/mac_pipeline.py all prepared-dataset/dataset.yaml runs/rescue-01 --epochs 100 --batch 4
+```
+
+`all` 从 YOLO11n-seg 随机权重开始训练，并导出五输出 ONNX、校验 PyTorch 和 ONNX Runtime 的张量差异、依次编译 NPU2 和 NPU1，再校验 MUD 与两个芯片模型。默认使用 CPU，可选 `--device mps`。使用 `rect=True`、`overlap_mask=False`、禁用左右翻转和色调旋转，以保留成像方位、色相与区内物体的嵌套掩膜。分开执行或恢复已有权重时可用下列命令，输出位置均选新目录。
+
+```sh
+"$py" training/mac_pipeline.py train prepared-dataset/dataset.yaml runs/rescue-02 --epochs 100
+"$py" training/mac_pipeline.py export runs/rescue-02/weights/best.pt prepared-dataset/images/train ax-job
+"$py" training/mac_pipeline.py compile ax-job
+"$tools/lima-2.3/bin/limactl" stop epi-rescue
+```
+
+`all` 的板端部署目录为 `runs/rescue-01/ax-job/deploy/`。将其中三个文件一起复制到 MaixCAM2 的 `maixcam2/models/`，配置 `vision.model="../models/rescue.mud"`、`vision.backend="yolo11_seg"`。先运行 `observe`，用叠加图核对推口、区边和接地边。[MaixCAM2 官方 AX620E 编译说明](https://wiki.sipeed.com/maixpy/doc/en/ai_model_converter/maixcam2.html)
 
 对照 `ax-job/outputs.json` 检查导出张量。仓库适配 MaixCDK 的三尺度原始检测头模式，10 类、384×288 像素时 ONNX 输出如下；输入先高后宽。
 
@@ -97,6 +112,33 @@ python3 -m rescue_vision.colour evaluate --predictions review-ax-test --truth ha
 ```
 
 同一套手工真值可分别评估 LAB 和 AX，输入文件顺序需一致。像素精确率适合找误分区域，贴在一起的两个同类物块仍要按 `scenes.jsonl` 的实例数和接地线单独核对。PNG 表示后处理阈值及 NMS 后的真实 NPU 像素；`precise`、接地轮廓和额外 LAB 危险提示位于 JSON 中。离线场景的采集时刻是 0。
+
+## 用同一批原图对照 PT、AX 与 CPU
+
+`rescue_vision.offline` 同时保存每个独立实例的局部 mask 和 `instances.jsonl`，其中包含场次、来源图片 SHA-256、类、分数及原图矩形。一次传入完整测试组可避免漏帧。举例将整个 `prepared-dataset/images/test/` 复制到板上并保留其场次子目录。下例的通配符适用于 JPG 图片，混合格式时把各扩展名对应的文件都传入。
+
+```sh
+python3 -m rescue_vision.offline config/match.template.json review-int8 prepared-dataset/images/test/*/*.jpg
+# 在 Mac 用从板上带回的 review-int8/ 执行
+"$py" training/evaluate_instances.py prepared-dataset review-int8 --weights runs/rescue-01/weights/best.pt --conf 0.45 --iou 0.45 --output report-int8.json
+```
+
+报告按整场、各场次和各类列出 TP、FP、FN、精确率、召回率、已匹配实例的平均 mask IoU、预测粘连数和危险品像素被预测成通行地面的数量。同类按置信度从高到低与剩余真值逐一配对，默认 mask IoU 至少 0.5；某一预测覆盖两个真值各一半以上会计一次粘连。PT 的阈值用板端配置的 `conf/iou`。脚本核对完整测试清单和哈希，重排输入文件的顺序不影响配对。相邻帧、舵机动作或目标完全入区仍需按比赛过程另行验收。
+
+只有 ONNX 时也能在 Mac 或带 OpenCV DNN 的 MaixCAM2 上复测同一套解码。把 `rescue.onnx`、`classes.json`、`outputs.json` 放在同一目录，创建例如 `config/onnx-observe.json`：
+
+```json
+{"vision":{"backend":"onnx_cpu","model":"../ax-job/rescue.onnx","width":384,"height":288,"conf":0.45,"iou":0.45}}
+```
+
+```sh
+"$py" -m rescue_vision.offline config/onnx-observe.json review-cpu prepared-dataset/images/test/*/*.jpg
+"$py" training/evaluate_instances.py prepared-dataset review-cpu --weights runs/rescue-02/weights/best.pt --conf 0.45 --iou 0.45 --output report-cpu.json
+# 仅在 MaixCAM2 上调用真实相机，记录延时与安置效果
+python3 -m rescue_vision observe config/onnx-observe.json runs/observe-cpu --count 30 --display
+```
+
+CPU 输入为 RGB、NCHW、FP32 除以 255，五输出转成与 NPU 相同的布局，之后共用解码、按类 NMS 和独立掩膜生成。板上需用原图确认其 OpenCV 镜像支持该网络，并记录实际帧龄。CPU 后端限定在观察和离线评估模式，`align`、`rehearse`、`match` 都由程序拒绝。
 
 ## 板端视觉向运动层提供的证据
 

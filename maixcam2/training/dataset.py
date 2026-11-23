@@ -1,14 +1,14 @@
 """Build an Ultralytics segmentation dataset from whole, explicitly assigned recording sessions."""
 
 import argparse
-from collections import Counter
-from hashlib import sha256
 import json
 import math
-from pathlib import Path
 import shutil
 import sys
 import tempfile
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rescue_vision.types import LABELS
@@ -44,7 +44,26 @@ def read_polygons(path):
     return labels
 
 
-def prepare(root, splits, output):
+def check_image(path, size):
+    """Decode every image before training and reject implicit crops or scale changes."""
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            im.load()
+            if im.size != tuple(size):
+                raise ValueError(
+                    f"{path}: expected native {tuple(size)}, got {im.size}"
+                )
+            if im.getexif().get(274, 1) != 1:
+                raise ValueError(
+                    f"{path}: bake EXIF rotation into pixels and corresponding labels"
+                )
+    except OSError as error:
+        raise ValueError(f"cannot decode training image {path}") from error
+
+
+def prepare(root, splits, output, image_size=(384, 288)):
     root, output = Path(root).resolve(), Path(output).resolve()
     if output.exists():
         raise FileExistsError(f"choose a new output directory: {output}")
@@ -71,6 +90,7 @@ def prepare(root, splits, output):
             images.mkdir(parents=True)
             labels.mkdir(parents=True)
             counts, files = Counter(), 0
+            manifest = []
             for session in names:
                 src = root / session
                 inputs = sorted(
@@ -90,6 +110,7 @@ def prepare(root, splits, output):
                         raise ValueError(
                             f"missing annotation {ann}; use an empty file for a verified negative"
                         )
+                    check_image(image, image_size)
                     counts.update(read_polygons(ann))
                     files += 1
                     digest = sha256(image.read_bytes()).hexdigest()
@@ -97,10 +118,15 @@ def prepare(root, splits, output):
                         raise ValueError(
                             f"identical image leaked across splits: {image}"
                         )
+                    manifest.append(
+                        {"session": session, "image": image.name, "sha256": digest}
+                    )
                     shutil.copyfile(image, images / session / image.name)
                     shutil.copyfile(ann, labels / session / ann.name)
             report[split] = {
                 "sessions": names,
+                "native_size": list(image_size),
+                "frames": manifest,
                 "images": files,
                 "instances": {c: counts[i] for i, c in enumerate(CLASSES)},
             }
@@ -124,11 +150,16 @@ if __name__ == "__main__":
     p.add_argument("sessions", type=Path)
     p.add_argument("split_json", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--width", type=int, default=384)
+    p.add_argument("--height", type=int, default=288)
     args = p.parse_args()
     print(
         json.dumps(
             prepare(
-                args.sessions, json.loads(args.split_json.read_text()), args.output
+                args.sessions,
+                json.loads(args.split_json.read_text()),
+                args.output,
+                (args.width, args.height),
             ),
             indent=2,
         )

@@ -2,12 +2,12 @@
 
 import argparse
 import json
-from pathlib import Path
 import shutil
 import tarfile
 import tempfile
+from pathlib import Path
 
-from dataset import CLASSES
+from dataset import CLASSES, check_image
 
 OUTPUTS = ("stride8", "stride16", "stride32", "prototype", "coefficients")
 
@@ -167,6 +167,7 @@ def prepare(weights, images, dest, width, height):
         shapes = export_onnx(YOLO(str(weights)), out / "rescue.onnx", width, height)
         with tarfile.open(out / "calibration.tar", "w") as tar:
             for i, p in enumerate(imgs):
+                check_image(p, (width, height))
                 tar.add(p, arcname=f"{i:04d}{p.suffix.lower()}", recursive=False)
         for name, mode in (("npu", "NPU2"), ("vnpu", "NPU1")):
             (out / f"{name}.json").write_text(

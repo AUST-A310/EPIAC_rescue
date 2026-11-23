@@ -338,8 +338,8 @@ class YoloDetector:
             raise ValueError("YOLO colour corroboration uses material classes only")
         self.min_lab_fraction = _fraction(min_lab_fraction, "min_lab_fraction")
 
-    def detect(self, capture, *, pixel_masks=None):
-        """Optionally collect raw NPU mask unions, by label, for evaluation on saved frames."""
+    def detect(self, capture, *, pixel_masks=None, instance_masks=None):
+        """Optionally retain raw instance masks and per-class unions for paired evaluation."""
         import numpy as np
 
         fw, fh = capture.image.width(), capture.image.height()
@@ -380,6 +380,8 @@ class YoloDetector:
                 or binary.shape != (h, w)
             ):
                 raise ValueError("missing or misaligned local instance mask")
+            if instance_masks is not None:
+                instance_masks.append(obj)
             if pixel_masks is not None:
                 pixel_masks[name][y : y + h, x : x + w] |= binary * 255
             area = np.count_nonzero(binary)
@@ -507,47 +509,122 @@ class LivePerception:
         self.close()
 
 
-def open_detector(config):
-    """Open one Maix detector without acquiring the physical camera; return detector and pixel format."""
-    from maix import image, nn
-
-    backend = config.get("backend", "lab")
-    w = _integer(config.get("width", 384), 16, 2560, "width")
-    h = _integer(config.get("height", 288), 16, 1440, "height")
-    thresholds = config.get("lab_thresholds", {})
-    pixels = config.get("min_pixels", 12)
-    fmt = image.Format.FMT_RGB888
-    if backend == "lab":
-        detector = LabDetector(thresholds, pixels)
-    elif backend == "yolo11_seg":
-        from .ax_segment import AxSegment, read_mud
-
-        filename = Path(config["model"])
-        descriptor = read_mud(filename)
-        formats = {"rgb": image.Format.FMT_RGB888, "bgr": image.Format.FMT_BGR888}
-        fmt = formats[descriptor["extra"]["input_type"]]
-        network = AxSegment(
-            nn.NN(model=str(filename), dual_buff=False), w, h, descriptor
-        )
-        detector = YoloDetector(
-            network,
-            conf=config.get("conf", 0.35),
-            iou=config.get("iou", 0.45),
-            min_pixels=pixels,
-            mask_threshold=config.get("mask_threshold", 127),
-            thresholds=thresholds,
-            min_lab_fraction=config.get("min_lab_fraction", 0.45),
-        )
-    else:
+def validate_vision(config, *, mode="observe"):
+    """Check camera settings before opening peripherals. Capture has no detector dependency."""
+    if mode not in {"capture", "observe", "offline", "align", "rehearse", "match"}:
+        raise ValueError(f"unknown vision mode {mode!r}")
+    if not isinstance(config, dict):
+        raise ValueError("vision must be a JSON object")
+    cfg = dict(config)
+    backend = cfg.get("backend", "lab")
+    if mode == "capture":
+        backend = cfg["backend"] = "lab"
+        cfg["lab_thresholds"] = {}
+        cfg.pop("model", None)
+    if backend not in {"lab", "yolo11_seg", "onnx_cpu"}:
         raise ValueError(f"unknown perception backend {backend!r}")
-    return detector, fmt
+    if mode in {"align", "rehearse", "match"} and backend == "onnx_cpu":
+        raise ValueError("onnx_cpu supports only observation and offline evaluation")
+    if mode in {"rehearse", "match"} and backend != "yolo11_seg":
+        raise ValueError("ground missions require yolo11_seg")
+    w = _integer(cfg.get("width", 384), 16, 2560, "width")
+    h = _integer(cfg.get("height", 288), 16, 1440, "height")
+    if backend != "lab" and (min(w, h) < 32 or w % 32 or h % 32):
+        raise ValueError("model input width and height must be multiples of 32")
+    _integer(cfg.get("fps", 30), 1, 120, "fps")
+    _integer(cfg.get("read_timeout_ms", 80), 1, 1000, "read_timeout_ms")
+    if cfg.get("camera_lag_ms") is None:
+        if mode in {"align", "match", "rehearse"}:
+            raise ValueError("measure camera_lag_ms before movement")
+        cfg["camera_lag_ms"] = 0
+    _integer(cfg["camera_lag_ms"], 0, 1000, "camera_lag_ms")
+    for name in ("exposure_us", "gain"):
+        if name in cfg:
+            _integer(cfg[name], 1, 1000000, name)
+    if "wb_gains" in cfg:
+        gains = cfg["wb_gains"]
+        if (
+            not isinstance(gains, (list, tuple))
+            or len(gains) != 4
+            or any(
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or not 0 <= v <= 1
+                for v in gains
+            )
+        ):
+            raise ValueError("wb_gains needs four gains in [0,1]")
+    thresholds = cfg.get("lab_thresholds", {})
+    if not isinstance(thresholds, dict) or set(thresholds) - (
+        LABELS if backend == "lab" else set(MATERIALS)
+    ):
+        raise ValueError("unknown LAB threshold class")
+    for value in thresholds.values():
+        if not isinstance(value, (list, tuple)):
+            raise ValueError("LAB threshold must be a six-element sequence")
+        _lab_threshold(value)
+    _integer(cfg.get("min_pixels", 12), 1, 1000000, "min_pixels")
+    for name, default in (("conf", 0.35), ("iou", 0.45), ("min_lab_fraction", 0.45)):
+        _fraction(cfg.get(name, default), name)
+    _integer(cfg.get("mask_threshold", 127), 0, 254, "mask_threshold")
+    if backend != "lab":
+        if not cfg.get("model"):
+            raise ValueError(f"{backend} needs a model file")
+        filename = Path(cfg["model"])
+        if backend == "yolo11_seg":
+            from .ax_segment import read_mud
+
+            read_mud(filename)
+        else:
+            from .ax_segment import read_onnx_package
+
+            read_onnx_package(filename, w, h)
+    return cfg
 
 
-def open_perception(config):
-    """Open the configured device. Imports hardware bindings only on this path."""
+def _filtered(network, cfg):
+    return YoloDetector(
+        network,
+        conf=cfg.get("conf", 0.35),
+        iou=cfg.get("iou", 0.45),
+        min_pixels=cfg.get("min_pixels", 12),
+        mask_threshold=cfg.get("mask_threshold", 127),
+        thresholds=cfg.get("lab_thresholds", {}),
+        min_lab_fraction=cfg.get("min_lab_fraction", 0.45),
+    )
+
+
+def open_detector(config):
+    """Return detector and wire colour (rgb/bgr), requiring Maix only for an AX NPU."""
+    backend = config.get("backend", "lab")
+    w, h = config.get("width", 384), config.get("height", 288)
+    if backend == "lab":
+        return LabDetector(
+            config.get("lab_thresholds", {}), config.get("min_pixels", 12)
+        ), "rgb"
+    if backend == "onnx_cpu":
+        from .ax_segment import OnnxSegment
+
+        return _filtered(OnnxSegment(config["model"], w, h), config), "rgb"
+    if backend != "yolo11_seg":
+        raise ValueError(f"unknown perception backend {backend!r}")
+    from maix import nn
+
+    from .ax_segment import AxSegment, read_mud
+
+    filename = Path(config["model"])
+    descriptor = read_mud(filename)
+    network = AxSegment(nn.NN(model=str(filename), dual_buff=False), w, h, descriptor)
+    return _filtered(network, config), descriptor["extra"]["input_type"]
+
+
+def open_perception(config, *, mode="observe"):
+    """Open one native-size camera in the color order expected by its selected backend."""
     from maix import camera, image
 
-    detector, fmt = open_detector(config)
+    config = validate_vision(config, mode=mode)
+    detector, colour = open_detector(config)
+    fmt = image.Format.FMT_BGR888 if colour == "bgr" else image.Format.FMT_RGB888
     w, h = config.get("width", 384), config.get("height", 288)
     fps = _integer(config.get("fps", 30), 1, 120, "fps")
     cam = camera.Camera(w, h, fmt, fps=fps, buff_num=1)

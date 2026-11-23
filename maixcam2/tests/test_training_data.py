@@ -1,7 +1,9 @@
-from pathlib import Path
-import tempfile
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "training"))
@@ -17,11 +19,15 @@ class TrainingDataTests(unittest.TestCase):
             for i, k in enumerate(spec):
                 for sub in ("images", "labels"):
                     (root / k / sub).mkdir(parents=True)
-                (root / k / "images/1.jpg").write_bytes(bytes([i]))
+                Image.new("RGB", (384, 288), (i * 60, 0, 0)).save(
+                    root / k / "images/1.jpg"
+                )
                 (root / k / "labels/1.txt").write_text("0 0.2 0.2 0.4 0.2 0.4 0.4")
             out = root / "ready"
             self.assertEqual(prepare(root, spec, out)["test"]["instances"]["green"], 1)
-            (root / "test/images/1.jpg").write_bytes(bytes([0]))
+            (root / "test/images/1.jpg").write_bytes(
+                (root / "train/images/1.jpg").read_bytes()
+            )
             with self.assertRaisesRegex(ValueError, "leaked"):
                 prepare(root, spec, root / "bad")
             self.assertFalse((root / "bad").exists())
