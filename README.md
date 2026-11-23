@@ -6,6 +6,12 @@
 
 **当前阶段为首台样车设计，基线日期为 2026-11-22。** 车身采用低重心双轮差速布局，两台 MG513X 配 60 mm 橡胶轮；大疆 C 板负责运动控制，MaixCAM2 4GB 负责车载视觉与决策。居中车头用固定净宽的开放导片和单轴竖推板，将一件目标沿地面送入本方对应半区。各页标明选型、计算假设和实测放行条件。
 
+## MaixCAM2 上位机
+
+现有底盘和相机即可完成采图、颜色标定、串口握手和架空双轮视觉对准。正式任务使用实例掩膜、实测场地坐标及单轴推杆反馈。相机应用、C 板 Python SDK 和配置模板可打为同一个离线包。
+
+[明天的双板接线与运行顺序](maixcam2/README.md) · [从零标注、训练与 AX620E 转换](maixcam2/docs/models.md) · [比赛决策与回放](maixcam2/docs/strategy.md)
+
 ## C 板固件与联调
 
 [固件、构建与接口索引](firmware/cboard/README.md) · [实车引脚表](firmware/cboard/docs/board.md) · [Maix 双向协议](firmware/cboard/docs/protocol.md) · [上板与赛前检查](firmware/cboard/docs/commissioning.md)

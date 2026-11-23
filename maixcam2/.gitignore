@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.egg-info/
+runs/
+models/
+datasets/
+dist/
+*.onnx
+*.pt
+*.axmodel
+sessions/
+prepared-dataset/
+ax-job/
+*.tar

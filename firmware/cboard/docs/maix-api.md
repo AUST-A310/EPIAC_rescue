@@ -4,7 +4,7 @@
 
 ## 接上相机后的第一段程序
 
-将仓库的整个 `firmware/cboard/host` 目录复制到 Maix 应用的 `main.py` 旁，目录名改为 `rescue_cboard`，保留其中的 `__init__.py`。也可在具备 setuptools 的 Python 3.10+ 环境中从 `firmware/cboard` 执行 `python3 -m pip install . --no-build-isolation`。也可以从[已成功的工作流运行](https://github.com/AUST-A310/EPIAC_rescue/actions/workflows/cboard.yml)下载 `rescue-cboard-maix-sdk` 制品，解压后在相机上执行 `python3 -m pip install --no-deps ./rescue_cboard-1.1.0-py3-none-any.whl`。相机使用自带的 MaixPy UART。Mac 可选用 pySerial，把已打开的端口传给 `CBoard(port)`。两种接法使用相同的上层 API。传入的 pySerial 端口会被设成非阻塞读写，默认由打开者关闭。
+将仓库的整个 `firmware/cboard/host` 目录复制到 Maix 应用的 `main.py` 旁，目录名改为 `rescue_cboard`，保留其中的 `__init__.py`。也可在具备 setuptools 的 Python 3.10+ 环境中从 `firmware/cboard` 执行 `python3 -m pip install . --no-build-isolation`。也可以从[已成功的工作流运行](https://github.com/AUST-A310/EPIAC_rescue/actions/workflows/cboard.yml)下载 `rescue-cboard-maix-sdk` 制品，解压后在相机上执行 `python3 -m pip install --no-deps ./rescue_cboard-1.2.0-py3-none-any.whl`。相机使用自带的 MaixPy UART。Mac 可选用 pySerial，把已打开的端口传给 `CBoard(port)`。两种接法使用相同的上层 API。传入的 pySerial 端口会被设成非阻塞读写，默认由打开者关闭。
 
 ```python
 from rescue_cboard import CBoard, Capability

@@ -1,0 +1,8 @@
+{
+  "vision": {
+    "backend": "lab", "width": 384, "height": 288, "fps": 30, "read_timeout_ms": 70,
+    "camera_lag_ms": 30,
+    "lab_thresholds": {"green": [12, 95, -100, -16, 3, 95]}
+  },
+  "align": {"label": "green", "center": 0.5, "deadband": 0.04, "max_yaw": 0.45, "mirrored": false}
+}

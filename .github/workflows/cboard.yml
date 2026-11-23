@@ -42,3 +42,15 @@ jobs:
             cmake --build "build-$profile" --parallel
             arm-none-eabi-size "build-$profile/rescue.elf"
           done
+      - name: Package raised-wheel TB6612 firmware
+        run: |
+          mkdir -p "$RUNNER_TEMP/raised-wheel"
+          cp build-tb6612_raised/rescue.bin "$RUNNER_TEMP/raised-wheel/tb6612_raised.bin"
+          cp build-tb6612_raised/rescue.hex "$RUNNER_TEMP/raised-wheel/tb6612_raised.hex"
+          cd "$RUNNER_TEMP/raised-wheel"
+          sha256sum tb6612_raised.bin tb6612_raised.hex > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cboard-tb6612-raised
+          path: ${{ runner.temp }}/raised-wheel/
+          if-no-files-found: error

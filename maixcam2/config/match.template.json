@@ -1,0 +1,66 @@
+{
+  "vision": {
+    "backend": "yolo11_seg",
+    "model": "../models/rescue.mud",
+    "width": 384,
+    "height": 288,
+    "fps": 30,
+    "read_timeout_ms": 70,
+    "camera_lag_ms": null,
+    "conf": 0.45,
+    "iou": 0.45
+  },
+  "ground": "ground.json",
+  "max_projection_error_m": 0.012,
+  "runtime": {
+    "track_m": null,
+    "push_extent_permille": null,
+    "push_stage_timeout_ms": null,
+    "max_scene_age_ms": 80,
+    "period_ms": 20,
+    "lease_ms": 120,
+    "start_pose": null,
+    "level_gravity_mg": null,
+    "max_plane_tilt_deg": 15.0
+  },
+  "mission": {
+    "team": null,
+    "field_bounds": null,
+    "search_waypoints": [],
+    "robot_radius_m": null,
+    "contact_m": null,
+    "delivery_reach_m": null,
+    "gates": {
+      "red_supply": {
+        "entry": null,
+        "inward_rad": null,
+        "width_m": null,
+        "depth_m": null,
+        "ramp_m": null
+      },
+      "red_medical": {
+        "entry": null,
+        "inward_rad": null,
+        "width_m": null,
+        "depth_m": null,
+        "ramp_m": null
+      },
+      "blue_supply": {
+        "entry": null,
+        "inward_rad": null,
+        "width_m": null,
+        "depth_m": null,
+        "ramp_m": null
+      },
+      "blue_medical": {
+        "entry": null,
+        "inward_rad": null,
+        "width_m": null,
+        "depth_m": null,
+        "ramp_m": null
+      }
+    }
+  },
+  "start_lane": null,
+  "localization": null
+}

@@ -43,3 +43,7 @@ cmake --build build-raised
 2026-11-23 在这台车上逐轮手拨并架空点测，确认物理左轮接 B/E2/TIM8，右轮接 A/E1/TIM1。两轮各自前进时对应的 TB6612 输入均为 IN1/IN2=0/1。前向采样增量为左 +3326、右 +3273，后退为左 −2646、右 −2542；各主动窗口内，另一侧编码器计数范围均为 0。该台架记录使用了当时的诊断程序。
 
 本目录的新实现从复位入口到通信协议独立编写。验证分为主机回归、C/Python 互操作与 Cortex-M4F 构建。新固件的上板复验、实体 USART6 双向通信、负载下的闭环与推杆验收按[现场顺序](docs/commissioning.md)记录。DRV8874、STS3215 和 ADS1015 属于选配，新接线要单独核对电平和极性。
+
+## MaixCAM2 整车应用
+
+[相机部署、底盘对准与正式联动](../../maixcam2/README.md) · [按实物生成比赛运动配置](docs/match-profile.md) · [C 板与架空固件制品](https://github.com/AUST-A310/EPIAC_rescue/actions/workflows/cboard.yml)

@@ -1,0 +1,37 @@
+name: MaixCAM2 competition app
+on:
+  push:
+    paths: ['maixcam2/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
+  pull_request:
+    paths: ['maixcam2/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: maixcam2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install matching board SDK and host vision dependencies
+        run: python -m pip install ../firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5'
+      - name: Verify perception, geometry, decisions, and firmware integration
+        run: python -m unittest discover -s tests -v
+      - name: Test the offline camera package and mission replay
+        run: |
+          python bundle.py "$RUNNER_TEMP/rescue-maixcam2.zip"
+          python -m zipfile -e "$RUNNER_TEMP/rescue-maixcam2.zip" "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app/rescue-maixcam2"
+          python -S main.py --help
+          python -S -c "from rescue_cboard.delivery import SingleDelivery"
+          python examples/replay/generate.py "$RUNNER_TEMP/replay"
+          python main.py replay "$RUNNER_TEMP/replay/replay.json" "$RUNNER_TEMP/replay/events.jsonl" --compare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rescue-maixcam2
+          path: ${{ runner.temp }}/rescue-maixcam2.zip
+          if-no-files-found: error
