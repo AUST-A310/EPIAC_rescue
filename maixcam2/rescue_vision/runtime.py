@@ -280,6 +280,8 @@ class MatchRunner:
                 board_ms=f.board_ms,
                 received_at_ms=f.received_at_ms,
                 encoder_ms=f.encoder_ms,
+                left_counts=f.left_counts,
+                right_counts=f.right_counts,
                 flags=int(f.flags),
                 last_action_seq=f.last_action_seq,
                 last_action_kind=(

@@ -1,9 +1,9 @@
 name: MaixCAM2 competition app
 on:
   push:
-    paths: ['maixcam2/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
+    paths: ['maixcam2/**', 'tools/field_viewer/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
   pull_request:
-    paths: ['maixcam2/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
+    paths: ['maixcam2/**', 'tools/field_viewer/**', 'firmware/cboard/**', '.github/workflows/maixcam2.yml']
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,11 @@ jobs:
         run: python -m pip install ../firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5' 'pillow>=10'
       - name: Verify perception, geometry, decisions, and firmware integration
         run: python -m unittest discover -s tests -v
+      - name: Check desktop encoder localization and relay
+        working-directory: tools/field_viewer
+        run: |
+          node --test test_odometry.js
+          python -m unittest test_bridge
       - name: Test the offline camera package and mission replay
         run: |
           python bundle.py "$RUNNER_TEMP/rescue-maixcam2.zip"

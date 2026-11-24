@@ -49,6 +49,9 @@ class DecisionJournal:
                     self.file.write(
                         json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n"
                     )
+                    if item.get("event") == "feedback":
+                        # The optional desktop field viewer follows these 5 Hz samples over SSH.
+                        self.file.flush()
                     if (
                         item.get("event") == "prestart"
                         and item.get("reason") in PRESTART_MESSAGES

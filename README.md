@@ -4,12 +4,13 @@
 
 2027 年第十届中国大学生工程实践与创新能力大赛 · 智能+工程创新赛道
 
-现车使用 MG513X（12 V、1∶28、500 线 GMR）、60 mm 橡胶轮、TB6612、大疆 C 板与 MaixCAM2 4GB。当前底盘和相机可用于逐轮验证、训练实例分割和标准场地 180 秒无接触演练。正式转运使用居中开放导片与带原点、位置反馈的单轴推杆，目标始终由地面支承。
+现车使用 MG513X（12 V、1∶28、500 线 GMR）、65 mm 橡胶轮、190 mm 轮距、TB6612、大疆 C 板与 MaixCAM2 4GB。当前底盘和相机可用于逐轮验证、训练实例分割和标准场地 180 秒无接触演练。正式转运使用居中开放导片与带原点、位置反馈的单轴推杆，目标始终由地面支承。
 
 ## 从这里上车
 
 | 任务 | 入口 |
 | --- | --- |
+| 电脑上查看编码器实时位姿和轨迹 | [场地定位 Viewer](tools/field_viewer/README.md) |
 | 明天从接线、采图一路做到全场复盘 | [整车联调手册](maixcam2/docs/field-day.md) |
 | 下载相机应用、诊断与架空轮检固件 | [候选发布](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.24-rc.1) · [上一个可回退版本](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.23-baseline) |
 | 从零标注、在 Mac 训练并编译 AX620E | [数据、训练、板上评估](maixcam2/docs/models.md) |

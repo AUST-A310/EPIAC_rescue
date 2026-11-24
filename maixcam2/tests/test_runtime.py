@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 
 from rescue_cboard import CBoard, MatchState, StopReason
+from rescue_vision.encoder_stream import samples
 from rescue_vision.process_worker import VisionWorker
 from rescue_vision.runtime import MatchRunner, RuntimeConfig, run_match
 from rescue_vision.types import Detection, Intent, Scene
@@ -104,6 +105,24 @@ class RuntimeFirmwareTest(unittest.TestCase):
             r.tick(self.frame())
         self.assertEqual(self.board.read_status().match_state, MatchState.READY)
         return r
+
+    def test_viewer_sampler_reads_physical_wheel_counts_without_motion_commands(self):
+        stream = samples(self.board, rate=40, count=2)
+        self.port.advance(100)
+        before = next(stream)
+        self.c.sdk_turn(400, -700)
+        self.port.advance(50)
+        after = next(stream)
+        feedback = self.board.read_feedback()
+        self.assertEqual(after["session"], self.board.session)
+        self.assertNotEqual(after["encoder_ms"], before["encoder_ms"])
+        self.assertEqual(after["left_counts"], feedback.left_counts)
+        self.assertEqual(after["right_counts"], feedback.right_counts)
+        self.assertNotEqual(after["left_counts"], before["left_counts"])
+        self.assertNotEqual(after["right_counts"], before["right_counts"])
+        wire = fixture.wire
+        reads = {wire.HELLO, wire.SYNC, wire.PROFILE_QUERY, wire.FEEDBACK_QUERY}
+        self.assertTrue(all(request.kind in reads for request in self.port.requests))
 
     def press_key(self, r, count=3):
         self.c.sdk_key(1)

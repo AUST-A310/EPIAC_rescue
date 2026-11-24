@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#193b34" />
+    <title>场地定位台 · 智能救援</title>
+    <link rel="stylesheet" href="view.css" />
+    <script defer src="odometry.js"></script>
+    <script defer src="map.js"></script>
+    <script defer src="viewer.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">⌖</span><strong>场地定位台</strong
+        ><span class="divider"></span
+        ><span class="subbrand">A310 智能救援</span>
+      </div>
+      <button id="configBtn" class="settings">定位参数</button>
+    </header>
+    <main>
+      <div class="workspace-head">
+        <div>
+          <h1>场地总览</h1>
+          <p>初赛标准场地 · 轮式里程计</p>
+        </div>
+        <div class="modes" role="group" aria-label="数据源">
+          <button id="demoBtn" aria-pressed="true">演示</button
+          ><button id="liveBtn" aria-pressed="false">实时</button
+          ><button id="fileBtn" aria-pressed="false">导入记录</button
+          ><input type="file" hidden accept=".jsonl,.json,.ndjson" id="file" />
+        </div>
+      </div>
+      <div class="layout">
+        <section class="panel map-panel">
+          <div class="map-head">
+            <h2>俯视地图</h2>
+            <span class="pill" id="sourceBadge">演示数据</span>
+          </div>
+          <div class="map-frame">
+            <canvas
+              id="field"
+              aria-label="三米标准场地。左下为原点，车头箭头表示估计朝向。"
+            ></canvas>
+          </div>
+          <div class="legend">
+            <span><i class="track"></i>编码器轨迹</span
+            ><span><i class="car"></i>当前位姿</span
+            ><span hidden id="fixKey"><i class="fix"></i>校正轨迹</span
+            ><small>栅格 0.25 m</small>
+          </div>
+          <div class="transport">
+            <button id="play">播放</button
+            ><input
+              type="range"
+              id="seek"
+              min="0"
+              max="100"
+              value="0"
+              aria-label="回放进度"
+            /><span id="playTime">0.0 / 0.0 s</span
+            ><select id="speed" aria-label="回放倍率">
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </div>
+        </section>
+        <aside>
+          <section class="panel position">
+            <div class="section-head">
+              <h2>当前位姿</h2>
+              <span id="state" class="status">演示暂停</span>
+            </div>
+            <div class="coords">
+              <div>
+                <label>X 坐标</label><strong id="x">—</strong> <small>m</small>
+              </div>
+              <div>
+                <label>Y 坐标</label><strong id="y">—</strong> <small>m</small>
+              </div>
+            </div>
+            <div class="angles">
+              <span>车头朝向 <b id="yaw">—</b></span
+              ><span>累计行程 <b id="distance">—</b></span>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="section-head">
+              <h2>轮端遥测</h2>
+              <small id="rate">— Hz</small>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>通道</th>
+                  <th>累计计数</th>
+                  <th>速度 mm/s</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>左轮 · E2</td>
+                  <td id="lc">—</td>
+                  <td id="lv">—</td>
+                </tr>
+                <tr>
+                  <td>右轮 · E1</td>
+                  <td id="rc">—</td>
+                  <td id="rv">—</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="meta"><span>板端采样时间</span><b id="stamp">—</b></div>
+          </section>
+          <section class="panel">
+            <div class="section-head">
+              <h2>起点与标定</h2>
+              <button class="link" id="originBtn">设置起点</button>
+            </div>
+            <p id="originInfo"></p>
+            <div class="meta"><span>轮径 / 轮距</span><b id="geom"></b></div>
+            <div class="meta">
+              <span>定位来源</span><b id="estimator">双轮编码器</b>
+            </div>
+          </section>
+          <div class="notice" role="status">
+            <strong id="noteTitle">演示数据</strong>
+            <p id="note"></p>
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <span>场地坐标系 · X 向右，Y 向上，逆时针为正</span
+        ><button class="link" id="save">导出本轮记录 ↓</button>
+      </footer>
+    </main>
+    <dialog id="settings">
+      <form id="params">
+        <div class="section-head">
+          <h2>定位参数</h2>
+          <button type="button" id="close" aria-label="关闭">×</button>
+        </div>
+        <p>
+          原点取场地左下角。起点是两驱动轮轴线中点的地面投影，朝向 0° 指向右侧。
+        </p>
+        <label
+          >起点预设<select id="preset">
+            <option value="custom">自定义实测</option>
+            <option value="1">1 · 左上</option>
+            <option value="2">2 · 右上</option>
+            <option value="3">3 · 左下</option>
+            <option value="4">4 · 右下</option>
+          </select></label
+        >
+        <div class="formrow">
+          <label
+            >X / m<input
+              id="ox"
+              type="number"
+              step="any"
+              min="0"
+              max="3"
+              required /></label
+          ><label
+            >Y / m<input
+              id="oy"
+              type="number"
+              step="any"
+              min="0"
+              max="3"
+              required /></label
+          ><label
+            >朝向 / °<input id="oa" type="number" step="any" required
+          /></label>
+        </div>
+        <h3>底盘几何</h3>
+        <div class="formrow">
+          <label
+            >左轮直径 / mm<input
+              id="ld"
+              type="number"
+              min="1"
+              step="any"
+              required /></label
+          ><label
+            >右轮直径 / mm<input
+              id="rd"
+              type="number"
+              min="1"
+              step="any"
+              required /></label
+          ><label
+            >有效轮距 / mm<input
+              id="tw"
+              type="number"
+              min="1"
+              step="any"
+              required
+          /></label>
+        </div>
+        <div class="formrow">
+          <label
+            >左轮计数 / 圈<input
+              id="lp"
+              type="number"
+              min="1"
+              step="1"
+              required /></label
+          ><label
+            >右轮计数 / 圈<input
+              id="rp"
+              type="number"
+              min="1"
+              step="1"
+              required
+          /></label>
+        </div>
+        <label class="check"
+          ><input type="checkbox" id="useFix" />
+          使用带时间戳的相机绝对位姿校正</label
+        >
+        <p id="applyNote"></p>
+        <div class="dialog-actions">
+          <button type="button" id="pick">在地图上选点</button
+          ><button type="submit" class="primary">应用定位参数</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="connect">
+      <div class="section-head">
+        <h2>接收实车编码器</h2>
+        <button id="dismiss" aria-label="关闭">×</button>
+      </div>
+      <p>
+        Mac 与 MaixCAM2 建立 SSH 连接。相机板只转发 C
+        板编码器，电脑计算位姿。保持车辆停在已知起点，在终端从仓库根目录运行：
+      </p>
+      <pre>
+python3 tools/field_viewer/bridge.py \
+  --ssh root@相机地址 \
+  --app-dir 相机上的应用目录</pre
+      >
+      <p>
+        在浏览器打开
+        <a href="http://127.0.0.1:8765/">127.0.0.1:8765</a
+        >，设置车辆位姿后选择实时。自主程序运行时按手册的
+        <code>--journal</code> 方式旁路读取。
+      </p>
+    </dialog>
+  </body>
+</html>
