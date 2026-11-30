@@ -45,4 +45,9 @@ def synthetic_measurements(mode="match"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("match", "rehearsal"))
-    print(json.dumps(synthetic_measurements(parser.parse_args().mode), indent=2))
+    parser.add_argument("--wiring", choices=("legacy", "compact"), default="legacy")
+    args = parser.parse_args()
+    data = synthetic_measurements(args.mode)
+    if args.wiring == "compact":
+        data["wiring"] = args.wiring
+    print(json.dumps(data, indent=2))

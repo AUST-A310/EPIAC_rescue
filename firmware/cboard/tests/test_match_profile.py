@@ -76,6 +76,19 @@ class MatchProfileTest(unittest.TestCase):
         self.assertNotIn(".servo_present = true", header)
         self.assertIsNone(match_profile.template("rehearsal")["servo"])
 
+    def test_compact_layout_is_in_digest_and_rejects_shared_pins(self):
+        cfg = synthetic_measurements("rehearsal")
+        raw_digest = match_profile.profile_sha256(cfg, "rehearsal")
+        cfg["wiring"] = "compact"
+        self.assertNotEqual(raw_digest, match_profile.profile_sha256(cfg, "rehearsal"))
+        self.assertIn(".compact_tb6612 = true", match_profile.generate(cfg, "rehearsal"))
+        self.assertEqual(match_profile.template("rehearsal", "compact")["wiring"], "compact")
+        for change in ({"driver": "drv8874"}, {"ads": {}}, {"wiring": "other"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                match_profile.generate({**cfg, **change}, "rehearsal")
+        with self.assertRaisesRegex(ValueError, "compact wiring requires"):
+            match_profile.generate({**synthetic_measurements(), "wiring": "compact"})
+
     def test_blank_and_invalid_inputs_do_not_generate_firmware(self):
         with self.assertRaises(ValueError):
             match_profile.generate(match_profile.template())

@@ -10,9 +10,11 @@
 
 | 任务 | 入口 |
 | --- | --- |
+| 现车 TB6612、两轮编码器、MaixCAM2 与 SPT5425LV 接线 | [整车接线、针脚和上电顺序](firmware/cboard/docs/compact-wiring.md) |
 | 电脑上查看编码器实时位姿和轨迹 | [场地定位 Viewer](tools/field_viewer/README.md) |
 | 明天从接线、采图一路做到全场复盘 | [整车联调手册](maixcam2/docs/field-day.md) |
-| 下载相机应用、诊断与架空轮检固件 | [候选发布](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.24-rc.1) · [上一个可回退版本](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.23-baseline) |
+| 下载当前相机包和紧凑线束固件 | [当前构建制品](firmware/cboard/docs/compact-wiring.md#上电顺序) |
+| 下载原线束现场包 | [候选发布](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.24-rc.1) · [上一个可回退版本](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.23-baseline) |
 | 从零标注、在 Mac 训练并编译 AX620E | [数据、训练、板上评估](maixcam2/docs/models.md) |
 | 查相机应用、赛场策略和统计口径 | [相机命令与接线](maixcam2/README.md) · [策略与回放](maixcam2/docs/strategy.md) · [日志字段](maixcam2/docs/logs.md) |
 
@@ -22,7 +24,7 @@
 
 视觉组可直接导入 Python 包 `rescue_cboard`。从[MaixCAM2 调用 C 板的完整 API](firmware/cboard/docs/maix-api.md)查运动与推杆方法、反馈类型和异常，从[只读上电示例](firmware/cboard/examples/maix_preflight.py)开始联调。
 
-现车沿用 TB6612 接线。按实测车头，左轮为 B/E2/TIM8，右轮为 A/E1/TIM1。新固件支持该映射及规划中的双 DRV8874，另提供 STS3215 推杆、原点开关和 ADS1015 采样接口。默认镜像用于禁能诊断。
+现车 TB6612 的左轮为 B/E2/TIM8，右轮为 A/E1/TIM1。紧凑线束把三根方向线移到八针 IO 和四针 UART2，PWM 排上只剩两轮编码器。SPT5425LV 用四针 UART2 的 PA9 输出 PWM，舵机与架空轮检各用对应镜像。扩展配置另有双 DRV8874、STS3215 反馈推杆和 ADS1015。
 
 ## 设计与验证
 

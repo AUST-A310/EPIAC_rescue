@@ -32,6 +32,7 @@ def load_fixture(tmp):
     fixture = ct.CDLL(filename)
     for name, args, result in (
             ("sdk_boot", [ct.c_int], None), ("sdk_tick", [ct.c_uint], None),
+            ("sdk_boot_guide", [], None), ("sdk_guide_pulse", [], ct.c_uint),
             ("sdk_boot_rehearsal", [], None), ("sdk_boot_with_servo", [], None), ("sdk_home_override", [ct.c_int], None),
             ("sdk_millis", [], ct.c_uint32), ("sdk_key", [ct.c_int], None),
             ("sdk_turn", [ct.c_int, ct.c_int], None),
@@ -303,6 +304,62 @@ class SdkFirmwareTest(unittest.TestCase):
         settled = board.read_feedback()
         self.assertTrue(settled.pusher_stowed and settled.wheels_permitted)
         self.assertTrue(board.set_wheel_speeds(15, 10, observed_at_ms=self.port.now()).accepted)
+
+    def test_compact_servo_requires_long_key_and_loses_authorization_on_timeout(self):
+        self.c.sdk_boot_guide()
+        board = self.board
+        board.connect()
+        now = self.port.now
+        self.assertTrue(board.supports(Capability.COMPACT_TB6612 | Capability.GUIDE_PWM))
+        self.assertFalse(board.supports(Capability.MOTION_ENABLED))
+        self.assertEqual(board.read_status().match_state, MatchState.READY)
+
+        def press(duration):
+            self.c.sdk_key(1)
+            while duration:
+                tick = min(duration, 40)
+                self.port.advance(tick)
+                board.poll()
+                duration -= tick
+            self.c.sdk_key(0)
+            self.port.advance(30)
+
+        press(40)
+        self.assertEqual(board.read_status().match_state, MatchState.READY)
+        with self.assertRaises(CommandRejected) as disallowed:
+            board.set_guide_pulse(1500, observed_at_ms=now())
+        self.assertEqual(disallowed.exception.result, AckResult.STATE)
+        press(2050)
+        self.assertEqual(board.read_status().match_state, MatchState.SETUP)
+        with self.assertRaises(CommandRejected) as wheels:
+            board.set_wheel_speeds(20, 0, observed_at_ms=now())
+        self.assertEqual(wheels.exception.result, AckResult.STATE)
+        with self.assertRaises(CommandRejected) as limits:
+            board.set_guide_pulse(2000, observed_at_ms=now())
+        self.assertEqual(limits.exception.result, AckResult.RANGE)
+        ack = board.set_guide_pulse(1450, observed_at_ms=now())
+        self.assertEqual(board.read_feedback().last_action_seq, ack.seq)
+        self.assertEqual(self.c.sdk_guide_pulse(), 1450)
+        self.port.advance(40)
+        board.set_guide_pulse(1550, observed_at_ms=now())
+        self.assertEqual(self.c.sdk_guide_pulse(), 1550)
+        self.c.sdk_key(1)
+        self.port.advance(1)
+        self.assertEqual(self.c.sdk_guide_pulse(), 0)
+        self.port.advance(30)
+        self.c.sdk_key(0)
+        self.port.advance(30)
+        press(2050)
+        board.set_guide_pulse(1500, observed_at_ms=now())
+        self.port.advance(101)
+        self.assertEqual(self.c.sdk_guide_pulse(), 0)
+        with self.assertRaises(CommandRejected):
+            board.set_guide_pulse(1500, observed_at_ms=now())
+        press(2050)
+        board.set_guide_pulse(1500, observed_at_ms=now())
+        board.set_guide_pulse(0, observed_at_ms=now())
+        self.assertEqual(self.c.sdk_guide_pulse(), 0)
+        self.assertNotEqual(board.read_status().match_state, MatchState.SETUP)
 
     def test_same_millisecond_status_refresh_and_stop_cache_invalidation(self):
         self.start_by_key()

@@ -35,7 +35,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
       - name: Link all board profiles
         run: |
-          for profile in default tb6612_raised drv8874_diagnostics; do
+          for profile in default tb6612_raised tb6612_compact_raised tb6612_compact_servo drv8874_diagnostics; do
             opts=()
             if [[ "$profile" != default ]]; then opts+=("-DRESCUE_PROFILE=$PWD/profiles/$profile.h"); fi
             cmake -S . -B "build-$profile" -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake -DCMAKE_BUILD_TYPE=Release "${opts[@]}"
@@ -46,13 +46,16 @@ jobs:
         run: |
           scratch="$RUNNER_TEMP/cboard-generated-check"
           mkdir -p "$scratch"
-          for mode in rehearsal match; do
-            python3 tests/synthetic_profiles.py "$mode" > "$scratch/$mode.json"
-            python3 tools/match_profile.py build "$scratch/$mode.json" "$scratch/$mode.h" --mode "$mode" --manifest "$scratch/$mode-manifest.json"
-            cmake -S . -B "$scratch/build-$mode" -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake -DCMAKE_BUILD_TYPE=Release -DRESCUE_PROFILE="$scratch/$mode.h"
-            cmake --build "$scratch/build-$mode" --parallel
-            test -s "$scratch/build-$mode/rescue.bin"
-            arm-none-eabi-size "$scratch/build-$mode/rescue.elf"
+          for profile in rehearsal compact-rehearsal match; do
+            mode=${profile#compact-}
+            wiring=legacy
+            if [[ "$profile" == compact-rehearsal ]]; then wiring=compact; fi
+            python3 tests/synthetic_profiles.py "$mode" --wiring "$wiring" > "$scratch/$profile.json"
+            python3 tools/match_profile.py build "$scratch/$profile.json" "$scratch/$profile.h" --mode "$mode" --manifest "$scratch/$profile-manifest.json"
+            cmake -S . -B "$scratch/build-$profile" -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake -DCMAKE_BUILD_TYPE=Release -DRESCUE_PROFILE="$scratch/$profile.h"
+            cmake --build "$scratch/build-$profile" --parallel
+            test -s "$scratch/build-$profile/rescue.bin"
+            arm-none-eabi-size "$scratch/build-$profile/rescue.elf"
           done
       - name: Package raised-wheel TB6612 firmware
         run: |
@@ -65,4 +68,18 @@ jobs:
         with:
           name: cboard-tb6612-raised
           path: ${{ runner.temp }}/raised-wheel/
+          if-no-files-found: error
+      - name: Package compact-harness firmware
+        run: |
+          mkdir -p "$RUNNER_TEMP/compact-wiring"
+          for profile in tb6612_compact_raised tb6612_compact_servo; do
+            cp "build-$profile/rescue.bin" "$RUNNER_TEMP/compact-wiring/$profile.bin"
+            cp "build-$profile/rescue.hex" "$RUNNER_TEMP/compact-wiring/$profile.hex"
+          done
+          cd "$RUNNER_TEMP/compact-wiring"
+          sha256sum tb6612_compact* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cboard-tb6612-compact
+          path: ${{ runner.temp }}/compact-wiring/
           if-no-files-found: error

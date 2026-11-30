@@ -13,7 +13,9 @@
 
 ## 1. 接线、采图和采样
 
-从候选发布下载 `rescue-maixcam2.zip`，将解压后的整个目录传到相机。在相机目录执行下面的命令。校验能发现漏传、传错和文件损坏。每个输出使用新路径。C 板固件按用途选取，第一次上电用 `diagnostic.hex`。覆盖旧镜像前保留原始 Flash 备份，烧录后用下载器做读回验证。串口使用 3.3 V、115200 8N1，两板各自供电。Maix A21/TX → C 板外壳 UART1 的 3 脚 RX，A22/RX ← 2 脚 TX，GND ↔ 1 脚。此接口对应 STM32 USART6。[固件接线与测点](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/board.md) · [MaixCAM2 官方 UART 引脚表](https://wiki.sipeed.com/maixpy/doc/en/peripheral/uart.html)
+现车换成紧凑线束或安装 SPT5425LV 时，从[整车针脚、供电与上电顺序](../../firmware/cboard/docs/compact-wiring.md)开始。四针 UART2 分给 AIN2 和舵机，MaixCAM2 走三针 UART1。先做舵机中位，再刷对应镜像验左右轮。
+
+从对应版本下载 `rescue-maixcam2.zip`，将解压后的整个目录传到相机。换紧凑线束用同一次提交的相机包和 C 板制品。在相机目录执行下面的命令。校验能发现漏传、传错和文件损坏。每个输出使用新路径。C 板固件按用途选取，第一次上电用 `diagnostic.hex`。覆盖旧镜像前保留原始 Flash 备份，烧录后用下载器做读回验证。串口使用 3.3 V、115200 8N1，两板各自供电。Maix A21/TX → C 板外壳 UART1 的 3 脚 RX，A22/RX ← 2 脚 TX，GND ↔ 1 脚。此接口对应 STM32 USART6。[固件接线与测点](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/board.md) · [MaixCAM2 官方 UART 引脚表](https://wiki.sipeed.com/maixpy/doc/en/peripheral/uart.html)
 
 ```sh
 python3 -m rescue_vision.package_check
@@ -29,10 +31,10 @@ python3 main.py capture config/bench.json sessions/day1-red-a --count 250 --inte
 
 ## 2. 四次架空轮检和实测车身
 
-断开 TB6612 动力，刷入同一候选版本的 `tb6612_raised.hex` 并读回核对。固定底盘使两驱动轮完全离地，再接驱动电源。运行命令后按提示在 READY 时短按并松开 C 板 KEY。
+断开 TB6612 动力。紧凑线束刷同一提交的 `tb6612_compact_raised.hex` 并读回核对，执行如下命令。使用原线束的车选 `tb6612_raised.hex`，将参数改成 `--wiring legacy`。固定底盘使两驱动轮完全离地，再接驱动电源。运行命令后按提示在 READY 时短按并松开 C 板 KEY。
 
 ```sh
-python3 main.py bench-wheels --case all --speed-mm-s 50 --pulse-ms 160 --log runs/04-wheel.jsonl
+python3 main.py bench-wheels --wiring compact --case all --speed-mm-s 50 --pulse-ms 160 --log runs/04-wheel.jsonl
 ```
 
 按提示从车尾面向车头看，分别记录轮胎顶面朝车头或车尾。每次仅一轮获得非零指令；工具同步检查主动通道符号、另一轮在整个过程中的最大串动和停车回读。物理左轮是 B/E2/TIM8，右轮是 A/E1/TIM1。方向不符时保存该次日志，回查线束和编码器极性。结束本轮后，下一次独立发车需要板端复位和重新握手。用绿色物块检查架空视觉对中时，先把实测输入延迟填进 bench 配置副本，再执行 `align`。[上板与闭环标定](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/commissioning.md)
@@ -96,7 +98,7 @@ open "$FIELD/survey.html"
 CBOARD="$HOME/workspace/EPIAC_rescue/firmware/cboard"
 BOARD_TOOLS="$RESCUE_TOOLS/cboard"
 export PATH="$BOARD_TOOLS/venv/bin:$BOARD_TOOLS/arm-gnu-15.3.rel2/bin:$PATH"
-"$RESCUE_PY" "$CBOARD/tools/match_profile.py" template --mode rehearsal > "$FIELD/wheels.json"
+"$RESCUE_PY" "$CBOARD/tools/match_profile.py" template --mode rehearsal --wiring compact > "$FIELD/wheels.json"
 # 填好 wheels.json 后执行
 "$RESCUE_PY" "$CBOARD/tools/match_profile.py" build "$FIELD/wheels.json" "$FIELD/wheels.h" \
   --mode rehearsal --manifest "$FIELD/wheels-manifest.json"

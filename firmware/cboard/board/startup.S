@@ -13,11 +13,15 @@
 .rept 37
 .word unhandled
 .endr
-.word USART1_IRQHandler
-.rept 33
+.word USART1_IRQHandler      /* IRQ 37 */
+.rept 12
 .word unhandled
 .endr
-.word USART6_IRQHandler
+.word TIM5_IRQHandler        /* IRQ 50 */
+.rept 20
+.word unhandled
+.endr
+.word USART6_IRQHandler      /* IRQ 71 */
 .rept 10
 .word unhandled
 .endr

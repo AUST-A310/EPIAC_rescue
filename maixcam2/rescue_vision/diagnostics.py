@@ -47,6 +47,10 @@ def read_board(board, count, pause):
     try:
         hello = board.connect()
         result["welcome"] = asdict(hello)
+        result["wiring"] = (
+            "compact" if board.supports(Capability.COMPACT_TB6612) else "legacy"
+        )
+        result["guide_pwm"] = board.supports(Capability.GUIDE_PWM)
         if board.supports(Capability.IDENTITY):
             result["identity"] = asdict(board.read_identity())
         if board.profile:

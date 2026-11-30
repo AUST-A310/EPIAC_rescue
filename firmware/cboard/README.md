@@ -6,7 +6,8 @@
 
 | 集成任务 | 查阅与调用 |
 | --- | --- |
-| 接线、引脚复用、板端输出、TIM1/8 编码器、BMI088、IST8310、ADC、指示灯、蜂鸣器、SWD | [板卡手册与测点](docs/board.md) · [board.h](include/rescue/board.h) |
+| TB6612 紧凑线束、MaixCAM2、SPT5425LV、换线和上电 | [现车接线表与测试命令](docs/compact-wiring.md) |
+| 原线束、引脚复用、TIM1/8 编码器、BMI088、IST8310、ADC、指示灯、蜂鸣器、SWD | [板卡手册与测点](docs/board.md) · [board.h](include/rescue/board.h) |
 | 物理左／右轮、速度斜坡、前馈与 PI、堵转和反向检测 | [control.h](include/rescue/control.h) · [控制实现](src/control.c) |
 | 比赛时钟、按键、命令续期、互锁、故障与状态 | [app.h](include/rescue/app.h) · [现场操作与验收](docs/commissioning.md) |
 | 推杆回零、定位、释放、过载、行程超时、扭矩回读；两轮电流、5 V／6 V 监测 | [STS3215 与 ADS1015](docs/devices.md) · [devices.h](include/rescue/devices.h) |
@@ -37,6 +38,8 @@ cmake --build build-raised
 ```
 
 `tb6612_raised.h` 允许带截止时间的闭环轮速命令，上限为 ±100 mm/s 和 10% PWM。默认参数中的轮周、PI 与前馈是台架起点。赛用配置应填写实测轮周、控制增益、供电和执行器数据。不同镜像保留各自的 ELF，以便把故障和原始记录追溯到实际配置。
+
+紧凑线束编译时用 `profiles/tb6612_compact_raised.h` 或 `profiles/tb6612_compact_servo.h` 替换上述头文件，分别生成架空轮检或舵机点测镜像。前者短按 KEY 放行轮检，后者长按 KEY 松开进入 SETUP，轮驱锁定。[新线束的两个制品和使用方法](docs/compact-wiring.md#上电顺序)
 
 ## 当前实物证据
 

@@ -11,7 +11,16 @@ typedef struct {
     board_driver_t driver;
     bool servo_present; /**< External level-shifted UART1 bus and home switch installed. */
     bool i2c_present;   /**< Open-drain bus on PF1/PF0 with external 3.3 V pull-ups. */
+    bool compact_tb6612; /**< PF0=AIN1, PB7=AIN2, PF1=BIN1. */
+    bool guide_pwm;      /**< PA9 drives one SPT5425LV in the compact harness. */
 } board_config_t;
+
+static inline bool board_config_valid(board_config_t c)
+{
+    if (c.compact_tb6612)
+        return c.driver == BOARD_TB6612 && !c.servo_present && !c.i2c_present;
+    return !c.guide_pwm && (c.driver == BOARD_TB6612 || c.driver == BOARD_DRV8874);
+}
 
 typedef struct {
     float accel_m_s2[3]; /**< BMI088 sensor X/Y/Z; specific force in m/s². */
@@ -65,6 +74,12 @@ bool board_battery_raw(
 int board_link_read(void);                         /**< USART6 FIFO byte 0..255 or -1 if empty. */
 bool board_link_write(const uint8_t *p, size_t n); /**< Queue a whole frame or return false. */
 uint32_t board_link_errors(void); /**< Cumulative RX overrun, framing, noise and ring drops. */
+
+enum { BOARD_GUIDE_MIN_US = 500, BOARD_GUIDE_MAX_US = 2500, BOARD_GUIDE_MAX_LEASE_MS = 150 };
+/** Arm one 50 Hz pulse stream while the bridge is disabled. The narrower mechanical
+ * limit and local KEY authorization are enforced by the app. No position feedback. */
+bool board_guide_until(uint16_t pulse_us, uint32_t deadline_ms);
+void board_guide_off(void);
 
 /** Optional USART1 1 Mbaud 8N1. A successful bounded transaction sent the
  * final stop bit and selected receive on the external driver. Up to 32 bytes. */

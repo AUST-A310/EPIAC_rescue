@@ -4,6 +4,10 @@
 static volatile uint32_t ticks_ms;
 static uint32_t initial_reset_flags;
 static board_driver_t bridge;
+static bool compact_tb6612, guide_pwm;
+static volatile uint16_t guide_pulse_us;
+static volatile uint32_t guide_deadline;
+enum { GUIDE_PERIOD_US = 20000u, TIMER_UPDATE = 1u, TIMER_COMPARE_1 = 2u };
 static volatile uint32_t drive_deadline;
 static bool initialized;
 static volatile bool drive_active;
@@ -47,14 +51,22 @@ static void encoder_init(timer_regs_t *t)
 static void motor_init(void)
 {
     output_low(PB, 13); /* Both bridge variants share this active-high enable. */
-    output_low(PI, 7);
-    output_low(PE, 13);
-    if (bridge == BOARD_DRV8874) {
-        gpio_config(PB, 12, INPUT, 0, PULL_UP, false);
-        gpio_config(PE, 14, INPUT, 0, PULL_UP, false);
+    if (compact_tb6612) {
+        output_low(PB, 12); /* BIN2 */
+        output_low(PF, 1);  /* BIN1 */
+        output_low(PF, 0);  /* AIN1 */
+        output_low(PB, 7);  /* AIN2, UART2 pin 1 */
+        output_low(PA, 9);  /* SPT5425LV signal, UART2 pin 2 */
     } else {
-        output_low(PB, 12);
-        output_low(PE, 14);
+        output_low(PI, 7);
+        output_low(PE, 13);
+        if (bridge == BOARD_DRV8874) {
+            gpio_config(PB, 12, INPUT, 0, PULL_UP, false);
+            gpio_config(PE, 14, INPUT, 0, PULL_UP, false);
+        } else {
+            output_low(PB, 12);
+            output_low(PE, 14);
+        }
     }
     TIM12_REG->psc = 0;
     TIM12_REG->arr = 799; /* APB1 timer clock 16 MHz / 800 = 20 kHz. */
@@ -67,6 +79,20 @@ static void motor_init(void)
     TIM12_REG->cr1 = 1;
 }
 
+static void guide_timer_init(void)
+{
+    RCC_APB1ENR |= BIT(3); /* TIM5 */
+    (void)RCC_APB1ENR;
+    TIM5_REG->psc = CORE_HZ / 1000000u - 1u;
+    TIM5_REG->arr = GUIDE_PERIOD_US - 1u;
+    TIM5_REG->ccr1 = 1500u;
+    TIM5_REG->egr = TIMER_UPDATE;
+    TIM5_REG->sr = 0;
+    TIM5_REG->dier = TIMER_UPDATE | TIMER_COMPARE_1;
+    nvic_enable(50, 0x10);
+    TIM5_REG->cr1 = 1;
+}
+
 bool board_init(board_config_t config)
 {
     /* Entry is a hardware/system reset. Refuse unexpected clock trees. */
@@ -75,10 +101,11 @@ bool board_init(board_config_t config)
     RCC_APB2ENR |= BIT(0) | BIT(1) | BIT(4) | BIT(5) | BIT(10) | BIT(12);
     (void)RCC_APB2ENR;
     output_low(PB, 13);
-    if ((config.driver != BOARD_TB6612 && config.driver != BOARD_DRV8874) ||
-        (REG32(RCC_BASE + 0x08u) & 0xfcfcu) != 0)
+    if (!board_config_valid(config) || (REG32(RCC_BASE + 0x08u) & 0xfcfcu) != 0)
         return false;
     bridge = config.driver;
+    compact_tb6612 = config.compact_tb6612;
+    guide_pwm = config.guide_pwm;
     initial_reset_flags = REG32(RCC_BASE + 0x74u);
     REG32(RCC_BASE + 0x74u) |= BIT(24);
     REG32(0xe000edfcu) |= BIT(24); /* CoreDebug DEMCR.TRCENA */
@@ -112,6 +139,8 @@ bool board_init(board_config_t config)
     board_serial_init(config.servo_present);
     board_bus_init(config.i2c_present);
     board_sensors_init();
+    if (guide_pwm)
+        guide_timer_init();
 
     /* PLLQ serves the RNG, independently of the HSI system clock. */
     REG32(RCC_BASE + 4u) = 16u | (192u << 6) | (4u << 24);
@@ -237,8 +266,58 @@ bool board_drive_clear_trip(void)
     irq_restore(mask);
     return ready;
 }
+static void guide_off(void)
+{
+    /* Do not truncate a pulse: a shortened high level can command a far position. */
+    guide_pulse_us = 0;
+}
+
+void board_guide_off(void)
+{
+    uint32_t mask = irq_lock();
+    guide_off();
+    irq_restore(mask);
+}
+
+bool board_guide_until(uint16_t pulse_us, uint32_t deadline_ms)
+{
+    uint32_t mask = irq_lock();
+    const uint32_t remaining = deadline_ms - ticks_ms;
+    const bool allowed = initialized && guide_pwm && !drive_active && !board_key_pressed() &&
+                         pulse_us >= BOARD_GUIDE_MIN_US && pulse_us <= BOARD_GUIDE_MAX_US &&
+                         remaining && remaining <= BOARD_GUIDE_MAX_LEASE_MS;
+    if (allowed) {
+        guide_deadline = deadline_ms;
+        guide_pulse_us = pulse_us;
+    }
+    irq_restore(mask);
+    return allowed;
+}
+
+void TIM5_IRQHandler(void)
+{
+    const uint32_t pending = TIM5_REG->sr & (TIMER_UPDATE | TIMER_COMPARE_1);
+    TIM5_REG->sr = ~pending; /* rc_w0: leave an event that arrived after the read pending. */
+    if (pending & TIMER_COMPARE_1)
+        gpio_set(PA, 9, false);
+    if (pending & TIMER_UPDATE) {
+        const uint32_t phase = TIM5_REG->cnt;
+        const uint32_t remaining = guide_deadline - ticks_ms;
+        const uint16_t pulse = guide_pulse_us;
+        /* Leave time for a complete last pulse, including the phase of the ms clock. */
+        const bool start = pulse && !board_key_pressed() &&
+                           remaining <= BOARD_GUIDE_MAX_LEASE_MS &&
+                           remaining > (pulse + 999u) / 1000u &&
+                           !(pending & TIMER_COMPARE_1) && phase < 50u;
+        if (start)
+            TIM5_REG->ccr1 = phase + pulse;
+        gpio_set(PA, 9, start);
+    }
+}
+
 void board_link_fault_cutoff(void)
 {
+    guide_off();
     if (drive_active) {
         cutoff = true;
         bridge_off();
@@ -249,7 +328,8 @@ bool board_drive_until(int16_t left, int16_t right, uint32_t valid_until_ms)
 {
     uint32_t mask = irq_lock();
     uint32_t remaining = valid_until_ms - ticks_ms;
-    if (!initialized || ((left || right) && (remaining == 0 || remaining >= 0x80000000u)) ||
+    if (!initialized ||
+        ((left || right) && (guide_pwm || remaining == 0 || remaining >= 0x80000000u)) ||
         left < -1000 || left > 1000 || right < -1000 || right > 1000 || cutoff ||
         board_bridge_faults() || board_key_pressed()) {
         if (left || right || drive_active)
@@ -276,10 +356,16 @@ bool board_drive_until(int16_t left, int16_t right, uint32_t valid_until_ms)
         gpio_set(PI, 7, left > 0);
         gpio_set(PE, 13, right > 0);
     } else {
-        gpio_set(PI, 7, left < 0);
         gpio_set(PB, 12, left > 0);
-        gpio_set(PE, 13, right < 0);
-        gpio_set(PE, 14, right > 0);
+        if (compact_tb6612) {
+            gpio_set(PF, 1, left < 0);
+            gpio_set(PF, 0, right < 0);
+            gpio_set(PB, 7, right > 0);
+        } else {
+            gpio_set(PI, 7, left < 0);
+            gpio_set(PE, 13, right < 0);
+            gpio_set(PE, 14, right > 0);
+        }
     }
     if (bridge != BOARD_DRV8874 || (uint32_t)(ticks_ms - wake_ms) >= 3u) {
         TIM12_REG->ccr1 = ((unsigned)(right < 0 ? -right : right) * 800u) / 1000u;
@@ -291,6 +377,8 @@ bool board_drive_until(int16_t left, int16_t right, uint32_t valid_until_ms)
 void SysTick_Handler(void)
 {
     ++ticks_ms;
+    if (guide_pulse_us && (ticks_ms - guide_deadline < UINT32_C(0x80000000) || board_key_pressed()))
+        guide_off();
     if (drive_active && ((uint32_t)(ticks_ms - drive_deadline) < 0x80000000u ||
                          board_key_pressed() || board_bridge_faults())) {
         cutoff = true;

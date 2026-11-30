@@ -30,6 +30,7 @@ enum rl_message {
     RL_WHEELS = 0x10,
     RL_PUSH = 0x11,
     RL_STOP = 0x12,
+    RL_GUIDE_PWM = 0x14,
     RL_WELCOME = 0x81,
     RL_SYNC_REPLY = 0x82,
     RL_STATUS = 0x83,
@@ -45,6 +46,7 @@ enum rl_message {
 /** Extended queries require this WELCOME bit; their replies always echo the query sequence.
  * Lengths and offsets are identical on all hosts and do not depend on struct padding. */
 enum { RL_CAP_IDENTITY = 1u << 12, RL_IDENTITY_BYTES = 54 };
+enum { RL_CAP_COMPACT_TB6612 = 1u << 13, RL_CAP_GUIDE_PWM = 1u << 14 };
 enum { RL_CAP_CONTROL_FEEDBACK = 1u << 11, RL_PROFILE_BYTES = 41, RL_FEEDBACK_BYTES = 60 };
 enum rl_profile_flags {
     RL_P_VALID = 1u << 0,

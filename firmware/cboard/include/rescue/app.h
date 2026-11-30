@@ -32,6 +32,7 @@ typedef struct {
     drive_cal_t drive;
     devices_config_t devices;
     battery_cal_t battery;
+    uint16_t guide_min_us, guide_max_us; /**< Measured travel limits for PWM-only bench mode. */
     enum profile_mode mode;
     uint8_t profile_digest[32]; /**< SHA-256 of the canonical commissioned parameter set and purpose. */
     bool allow_motion; /**< Build/commissioning decision. Default image is diagnostic. */
@@ -46,13 +47,13 @@ typedef struct {
     enum match_state state;
     enum stop_reason reason;
     uint32_t faults, session, nonce, started, elapsed, wheels_until, push_until;
-    uint32_t last_tick, last_status, key_since, key_pressed_at, setup_started, gyro_ms, accel_ms,
+    uint32_t guide_until, last_tick, last_status, key_since, key_pressed_at, setup_started, gyro_ms, accel_ms,
         battery_ms;
     uint32_t bad_frames, tx_drops, last_uart_errors, last_servo_errors;
     uint16_t last_seq, telemetry_seq, battery_raw, battery_mv, gyro_samples, push_position;
     uint32_t vision_until;
     uint16_t vision_seq;
-    bool vision_seen;
+    bool vision_seen, guide_active;
     uint16_t push_started_seq; /**< First accepted HOME/POSITION in the current target lease. */
     uint8_t push_action, last_action_kind;
     bool seq_seen, key_raw, key_stable, released, key_armed, push_active;

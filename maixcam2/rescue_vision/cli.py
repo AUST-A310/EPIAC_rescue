@@ -290,6 +290,7 @@ def main(argv=None):
     )
     a.add_argument("--speed-mm-s", type=int, default=50)
     a.add_argument("--pulse-ms", type=int, default=160)
+    a.add_argument("--wiring", choices=("legacy", "compact"), default="legacy")
     a.add_argument("--log", required=True, type=Path)
 
     def launch_wheel_bench(args):
@@ -298,6 +299,12 @@ def main(argv=None):
         bench_wheels(args)
 
     a.set_defaults(fn=launch_wheel_bench)
+    from .guide_bench import bench_guide
+
+    a = sub.add_parser("bench-guide", help="test PA9 SPT5425LV after a long physical KEY press")
+    a.add_argument("--pulse-us", required=True, type=int)
+    a.add_argument("--duration-ms", type=int, default=700)
+    a.set_defaults(fn=bench_guide)
     a = sub.add_parser("ground-pick", help="generate an offline click-to-survey editor")
     a.add_argument("image", type=Path)
     a.add_argument("output", type=Path)

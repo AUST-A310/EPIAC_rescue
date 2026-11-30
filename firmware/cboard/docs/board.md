@@ -2,7 +2,9 @@
 
 从车尾看向车头定义左、右，轮胎顶面向车头运动定义为前进。下表的 TB6612、E1/E2 对应关系来自本车 2026-11-23 的逐轮手拨与架空正反转。新固件从空白实现，使用这些实测接线作为输入。更换电机插头、驱动板或车头后，应重新标记轮向。
 
-## 现车端口
+**本页的方向线表使用原 TB6612 线束。** SPT5425LV 装车和新的 TB6612 八针接法见[紧凑接线表](compact-wiring.md)。
+
+## 原 TB6612 端口
 
 | 功能 | MCU、外设 | C 板接线及方向 |
 | --- | --- | --- |
@@ -34,7 +36,7 @@ J33 的两个 DCMI 信号用于可选机构转接；MaixCAM2 使用三针 UART�
 
 ## 时序、错误与单位
 
-- 从 Flash 0x08000000 复位。链接脚本使用 1 MiB Flash、128 KiB 普通 SRAM，预留至少 8 KiB 栈空间。初始 MSP=0x20020000，启动段设 VTOR、开放 FPU、初始化 .data 与 .bss 后进入 main。82 个外设向量中接入 USART1 IRQ37 与 USART6 IRQ71，内核槽 15 为 SysTick。
+- 从 Flash 0x08000000 复位。链接脚本使用 1 MiB Flash、128 KiB 普通 SRAM，预留至少 8 KiB 栈空间。初始 MSP=0x20020000，启动段设 VTOR、开放 FPU、初始化 .data 与 .bss 后进入 main。82 个外设向量中接入 USART1 IRQ37、舵机计时 TIM5 IRQ50 与 USART6 IRQ71，内核槽 15 为 SysTick。
 - 系统与两个 APB 总线沿用复位 HSI 16 MHz。TIM12 每周期 800 个计数，20 kHz、10% 命令对应 CCR=80。USART6 的 BRR=139，对应标称 115108 bit/s；USART1 的 BRR=16。HSI 的电压及温度漂移同时影响比赛计时、串口及轮速估计。装车后用独立秒表覆盖 180 s，用逻分仪测串口比特宽与 PWM 周期，记录温度及误差，再决定正式计时余量。[STM32F407 数据手册](https://www.st.com/resource/en/datasheet/stm32f407ig.pdf) · [STM32F4 RM0090](https://www.st.com/resource/en/reference_manual/rm0090-stm32f407-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
 - 板端驱动输入以有符号千分比表示，范围 −1000 至 +1000。独立 SysTick 在绝对指令截止和续租 50 ms 两者较早时切断 STBY/nSLEEP 并清 CCR；运行中检测到 KEY、桥故障或 USART6 接收错误也会闭锁。SysTick 本身间隔为 1 ms，端子至实际轮停的时间要另测。处理器硬挂由独立 IWDG 复位。IWDG 超时按 32 kHz LSI、除 32、计 512 估算为 512 ms，实际值随 LSI 公差变化。硬件急停切断 VM。
 - IWDG 只由前台正常循环喂。会话随机数使用独立 PLLQ 的 48 MHz RNG 时钟，检查就绪、时钟错误和种子错误，丢弃首个随机字并拒绝连续重复字，失败返回 false；96 位 UID 用于标识板卡。板级函数对 SPI、ADC、串口和 I²C 使用有界等待。

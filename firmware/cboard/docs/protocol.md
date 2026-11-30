@@ -226,11 +226,12 @@ v_left, v_right = geometry.wheel_targets(linear_m_s=0.08, yaw_rad_s=0.15)
 
 ### 标定身份与实体起跑的视觉准备
 
-WELCOME 的 bit12 表示支持以下扩展。原有固定长度报文保持兼容，旧板可继续读取其已公布的接口。
+WELCOME 的 bit12 表示支持 IDENTITY 扩展。bit13 为 `COMPACT_TB6612`，报告编入的接线表。bit14 为 `GUIDE_PWM`，表示本固件提供 SPT5425LV 点测。GUIDE_PWM 只在物理 KEY 长按松开后的 SETUP 受理，此镜像的 WHEELS 禁用。脉宽到期、再次按 KEY、链路故障及 STOP 均退出点测。ACK 表示板端接受脉宽请求，机构位移在实物上量。原有固定长度报文保持兼容。
 
 | 类型 | 负载 | 含义 |
 |---|---|---|
 | 0x0A IDENTITY_QUERY → 0x8B IDENTITY | 0 → 54 字节 | 回复回显 seq。0 为 schema=1，1 为用途（0 diagnostic、1 raised、2 rehearsal、3 match）。2–33 为完整标定 SHA-256 原始 32 字节，34–53 为干净固件源码 Git ID 原始 20 字节；全零表示未知。 |
+| 0x14 GUIDE_PWM → ACK | 2 字节 | 小端 u16 脉宽 µs。500–2500 是协议范围，固件另查本机端点。0 停脉冲并退出 SETUP。需要当前 session、递增 seq 和至多 150 ms 的有效截止时刻。 |
 | 0x13 VISION_READY → ACK | 0 字节 | 截止时刻来自当前会话的新鲜相机观测，与其他带时效请求一样最多 150 ms。用于赛前新鲜画面许可。不会设置轮速或推杆、启动计时、改变轮速或推杆的到期时间。 |
 
 场地用 `rehearsal` 和 `match` 均在短按 KEY 释放时复核有效期；正式推杆配置还检查原点开关及其消抖、位置时效和已回读关扭矩。条件不足时保留赛前状态，重新准备后须再次按键。长按仍能进入正式推杆的 SETUP 回零。演练镜像的舵机端口不启用，诊断默认锁定。图像准备失效、STOP、换会话不能复用过去的许可；准备帧在 RUNNING 或 SETUP 状态收到时仅确认，不触发动作。

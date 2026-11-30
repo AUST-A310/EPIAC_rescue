@@ -59,5 +59,7 @@ else()
     # The host memory bank is viewed through the F407 hardware register layout.
     target_compile_options(test_board PRIVATE -UNDEBUG -fno-strict-aliasing)
     add_test(NAME board_tb6612 COMMAND test_board tb6612)
+    add_test(NAME board_tb6612_compact COMMAND test_board compact)
+    add_test(NAME board_guide_pwm COMMAND test_board guide)
     add_test(NAME board_drv8874 COMMAND test_board drv8874)
 endif()

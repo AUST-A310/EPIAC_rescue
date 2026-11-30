@@ -64,6 +64,14 @@ static inline uint32_t irq_lock(void)
     return prior;
 #endif
 }
+static inline void nvic_enable(unsigned irq, uint8_t priority)
+{
+    /* NVIC IPR uses byte lanes in a word-aligned MMIO register. */
+    volatile uint8_t *priorities = F407_ADDRESS(0xe000e400u + (irq & ~3u));
+    priorities[irq & 3u] = priority;
+    REG32(0xe000e100u + 4u * (irq / 32u)) = BIT(irq % 32u);
+}
+
 static inline void irq_restore(uint32_t prior)
 {
 #ifdef RESCUE_MMIO_TEST
@@ -81,6 +89,7 @@ typedef struct {
 #define TIM8_REG ((timer_regs_t *)F407_ADDRESS(0x40010400u))
 #define TIM12_REG ((timer_regs_t *)F407_ADDRESS(0x40001800u))
 #define TIM4_REG ((timer_regs_t *)F407_ADDRESS(0x40000800u))
+#define TIM5_REG ((timer_regs_t *)F407_ADDRESS(0x40000c00u))
 typedef struct {
     volatile uint32_t sr, dr, brr, cr1, cr2, cr3, gtpr;
 } usart_regs_t;

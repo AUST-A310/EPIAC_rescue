@@ -16,11 +16,11 @@ PROFILE, FEEDBACK = 0x88, 0x89
 STATUS_QUERY, STATUS_REPLY = 0x09, 0x8a
 IDENTITY_QUERY, IDENTITY, VISION_READY = 0x0a, 0x8b, 0x13
 CAP_CONTROL_FEEDBACK = 1 << 11
-WHEELS, PUSH, STOP = 0x10, 0x11, 0x12
+WHEELS, PUSH, STOP, GUIDE_PWM = 0x10, 0x11, 0x12, 0x14
 WELCOME, SYNC_REPLY, STATUS, ACK, DIAG, AUX, DEVICE = 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87
 RELEASE, HOME, POSITION = 0, 1, 2
 LENGTHS = {HELLO: 4, SYNC: 4, STATE_QUERY: 0, DIAG_QUERY: 0, AUX_QUERY: 0, DEVICE_QUERY: 0,
-           IDENTITY_QUERY: 0, IDENTITY: 54, VISION_READY: 0, PROFILE_QUERY: 0, FEEDBACK_QUERY: 0, STATUS_QUERY: 0, WHEELS: 4, PUSH: 3, STOP: 0,
+           IDENTITY_QUERY: 0, IDENTITY: 54, VISION_READY: 0, PROFILE_QUERY: 0, FEEDBACK_QUERY: 0, STATUS_QUERY: 0, WHEELS: 4, PUSH: 3, STOP: 0, GUIDE_PWM: 2,
            WELCOME: 10, SYNC_REPLY: 12, STATUS: 53, ACK: 2, DIAG: 36, AUX: 22, DEVICE: 20,
            PROFILE: 41, FEEDBACK: 60, STATUS_REPLY: 53}
 HEADER = struct.Struct("<BBIHIB")
@@ -288,6 +288,12 @@ class Client:
             raise ValueError("unused extent must be zero")
         end = self._deadline(observed_at_ms, now_ms, lease_ms)
         return encode(self._frame(PUSH, struct.pack("<BH", operation, extent_permille), end))
+
+    def guide_pwm(self, pulse_us, observed_at_ms, now_ms, lease_ms):
+        if type(pulse_us) is not int or (pulse_us != 0 and not 500 <= pulse_us <= 2500):
+            raise ValueError("guide pulse must be 0 (off) or an integer in 500..2500 us")
+        deadline = self._deadline(observed_at_ms, now_ms, lease_ms)
+        return encode(self._frame(GUIDE_PWM, struct.pack("<H", pulse_us), deadline))
 
     def stop(self):
         """Generate an immediate stop, including before handshake or clock sync."""

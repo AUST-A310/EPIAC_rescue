@@ -36,6 +36,7 @@ with CBoard.open_maix() as board:
 | 临时停稳 | `hold(lease_ms=…)` | 本拍给两轮零速，比赛继续计时。读取左右实测轮速确认已静止。临时等待、裁判搬车和推送期间都要显式维持零速租期。 |
 | 回零、推出、缩回 | `home_pusher(…)`、`position_pusher(extent_permille, …)`、`retract_pusher(…)` | 均要求 observed_at_ms，返回 Ack。HOME 在 SETUP 或 RUNNING 使用；定位仅在 RUNNING，范围 0–1000，须完成回零。缩回等于定位到 0，仍需显式释放。 |
 | 同一拍保持零速并推送 | `push_cycle(extent_permille, observed_at_ms=…, lease_ms=…)` | RUNNING 下先给零轮速，再发推杆请求。None 表示 HOME，整数表示定位。返回推杆 Ack。两次写入分别应答，第二次失败时第一条零速可能已生效。SETUP 单发 home_pusher。 |
+| SPT5425LV 台架开合 | `set_guide_pulse(pulse_us, observed_at_ms=…, lease_ms=100)` | 副本标为 `GUIDE_PWM` 的舵机镜像上使用，长按 KEY 进入 SETUP 后才受理。单位 µs，0 停输出并退出 SETUP。ACK 确认受理，舵盘角度由实物核对。 |
 | 确认到位、释放、退出 | `read_feedback()`、`feedback.completed_for(first_ack)`、`release_pusher()` | 到位与动作首次受理序号对应，重复续租沿用此动作身份。RELEASE 请求撤扭矩；板端的 pusher_stowed 同时检查原点、位置、状态和新鲜的关扭矩回读。退出前再看 wheels_permitted。 |
 | 编码器、闭环与动作执行 | `read_feedback()` | 返回严格应答 Feedback，含目标／实测左右轮速、累计计数、采样时刻、剩余租期、当前推杆目标、最近受理动作类型／序号。用于判断视觉下发的命令是否进入执行环。 |
 | 惯导、供电与设备健康 | `read_auxiliary()`、`read_diagnostics()`、`read_servo()` | 分别读三轴角速度／磁场／温度，串口错误／四路 ADC 原值／5 V 和 6 V 支路，以及舵机型号／模式／负载／电压／温度。电池、双桥电流和推杆电流在 Status。 |
@@ -65,6 +66,8 @@ def navigation_tick(board, stamp_ms, linear_m_s, yaw_rad_s):
 有曝光时间戳时先换算到 Maix 单调时钟；取得的图像可能已经在设备队列中等待，需实测队列时延。丢失当前观测可以立即 `hold()`。不要把旧图像的时刻改成推理完成时刻。运行期间建议 30–50 Hz 发轮速，计入推理、串口传输和应答的最坏耗时。查询、对时和读反馈都不会延长执行器租期。
 
 赛前对时后，`s = board.wait_for_start(…)` 返回 RUNNING 随即调用 `board.hold()`，再进入视觉决策循环。比赛剩余毫秒可取 `max(0, board.profile.match_duration_ms - s.elapsed_ms)`。车体 x 指向车头，y 指向车体左侧；IMU 轴为传感器本体轴，按实车安装旋转后才用于航向融合。
+
+`bench-guide` 会按拍下发同一脉宽并在结束时发 STOP。默认镜像允许 1400–1600 µs。按实体 KEY、链路错误或超过指令时效时 C 板停脉冲。完成配线和机上行程测量再调模板限值。[PWM 舵机接线和点测](compact-wiring.md)
 
 ## 推杆交付的四个可区分结果
 

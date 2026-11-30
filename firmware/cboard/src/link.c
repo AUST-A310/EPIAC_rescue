@@ -67,6 +67,8 @@ bool rl_shape_valid(const rl_frame_t *f)
         return f->len == 0u;
     case RL_PUSH:
         return f->len == 3u;
+    case RL_GUIDE_PWM:
+        return f->len == 2u;
     case RL_WELCOME:
         return f->len == 10u;
     case RL_SYNC_REPLY:

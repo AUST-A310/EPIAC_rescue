@@ -5,7 +5,7 @@
 #include <string.h>
 
 static uint32_t ms, errors, random_word, expiry;
-static uint16_t raw_left, raw_right;
+static uint16_t raw_left, raw_right, output_guide_us;
 static int16_t actual_left, actual_right;
 static bool key, gyro_good, bridge_fault, home_switch, servo_tx_ok;
 static uint8_t incoming[RL_WIRE_MAX];
@@ -147,6 +147,17 @@ bool board_i2c_read_reg(uint8_t a, uint8_t reg, uint8_t *p, size_t n)
     return false;
 }
 
+void board_guide_off(void)
+{
+    output_guide_us = 0;
+}
+bool board_guide_until(uint16_t pulse_us, uint32_t deadline_ms)
+{
+    assert(app.cfg->board.guide_pwm && !key && !actual_left && !actual_right && ms != deadline_ms);
+    output_guide_us = pulse_us;
+    return true;
+}
+
 static void tick(unsigned duration)
 {
     for (unsigned i = 0; i < duration; ++i) {
@@ -195,6 +206,7 @@ static void init(const app_config_t *cfg)
     errors = 0;
     rxlen = index_rx = 0;
     ms = UINT32_MAX - 700;
+    output_guide_us = 0;
     app_init(&app, cfg);
 }
 static void start(void)

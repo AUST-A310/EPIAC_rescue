@@ -33,11 +33,6 @@ static bool push(byte_queue_t *queue, uint8_t value)
     return true;
 }
 
-static void nvic_enable(unsigned irq, uint8_t priority)
-{
-    *(volatile uint8_t *)(uintptr_t)(0xe000e400u + irq) = priority;
-    REG32(0xe000e100u + 4u * (irq / 32u)) = BIT(irq % 32u);
-}
 static void uart_init(usart_regs_t *u, uint32_t baud)
 {
     u->brr = (CORE_HZ + baud / 2u) / baud;

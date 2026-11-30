@@ -1,4 +1,4 @@
-"""Build the downloadable app, locked and raised-only firmware from one exact Git checkout."""
+"""Build the app and board bring-up images from one exact Git checkout."""
 
 import argparse
 import json
@@ -33,10 +33,18 @@ def build(repo, destination):
             check=True,
         )
         firmware = {}
-        for name, header in (
-            ("diagnostic", None),
-            ("tb6612_raised", "tb6612_raised.h"),
+        profiles = [
+            ("diagnostic", None, "locked diagnostics"),
+            ("tb6612_raised", "tb6612_raised.h", "raised wheels, legacy harness"),
+        ]
+        for name, purpose in (
+            ("tb6612_compact_raised", "raised wheels, compact harness"),
+            ("tb6612_compact_servo", "SPT5425LV only, compact harness"),
         ):
+            header = name + ".h"
+            if (board / "profiles" / header).is_file():
+                profiles.append((name, header, purpose))
+        for name, header, purpose in profiles:
             build_dir = tmp / name
             args = [
                 "cmake",
@@ -58,9 +66,7 @@ def build(repo, destination):
                     build_dir / ("rescue." + ext), assets / (name + "." + ext)
                 )
             firmware[name] = {
-                "purpose": "locked diagnostics"
-                if header is None
-                else "raised wheels only",
+                "purpose": purpose,
                 "profile": header,
                 "sha256": sha256((assets / (name + ".bin")).read_bytes()).hexdigest(),
             }

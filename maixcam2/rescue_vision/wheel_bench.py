@@ -65,7 +65,9 @@ def _stop_after_bench(board, emit):
             raise
 
 
-def run_cases(board, emit, *, case, speed, duration, pause=time.sleep, announce=print):
+def run_cases(
+    board, emit, *, case, speed, duration, wiring="legacy", pause=time.sleep, announce=print
+):
     if (
         type(speed) is not int
         or type(duration) is not int
@@ -87,6 +89,9 @@ def run_cases(board, emit, *, case, speed, duration, pause=time.sleep, announce=
     )
     if not board.supports(required) or board.supports(Capability.PUSHER):
         raise ValueError("use the matching raised-only TB6612 firmware")
+    actual_wiring = "compact" if board.supports(Capability.COMPACT_TB6612) else "legacy"
+    if wiring != actual_wiring:
+        raise ValueError(f"烧录的固件是 {actual_wiring} 接线，命令选择的是 {wiring}")
     identity = board.read_identity()
     if (
         identity.mode != "raised"
@@ -99,6 +104,7 @@ def run_cases(board, emit, *, case, speed, duration, pause=time.sleep, announce=
         {
             "event": "bench_identity",
             "mode": identity.mode,
+            "wiring": actual_wiring,
             "profile_sha256": identity.profile_sha256,
             "source_revision": identity.source_revision,
         }
@@ -239,6 +245,7 @@ def bench_wheels(args):
                 case=args.case,
                 speed=args.speed_mm_s,
                 duration=args.pulse_ms,
+                wiring=args.wiring,
             )
         except Exception as exc:
             write({"event": "error", "message": str(exc)})

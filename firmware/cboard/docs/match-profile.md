@@ -29,7 +29,9 @@ cmake --build build-match
 
 ```sh
 python3 tools/match_profile.py template --mode rehearsal > measured-wheels.json
-# 在 measured-wheels.json 中填写实测值，保持 servo 为 null
+# 紧凑线束可以把上一行换成
+# python3 tools/match_profile.py template --mode rehearsal --wiring compact > measured-wheels.json
+# 紧凑线束的 servo、ads 均为空。已有的测量表可加 "wiring": "compact"。
 python3 tools/match_profile.py build measured-wheels.json wheels.h --mode rehearsal --manifest wheels-manifest.json
 cmake -S . -B build-rehearsal -DCMAKE_TOOLCHAIN_FILE=cmake/arm-gcc.cmake \
   -DCMAKE_BUILD_TYPE=Release -DRESCUE_PROFILE="$PWD/wheels.h"

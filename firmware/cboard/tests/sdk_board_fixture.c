@@ -54,6 +54,22 @@ void sdk_boot_with_servo(void)
     init(&fixture_profile);
 }
 
+void sdk_boot_guide(void)
+{
+    sdk_boot(1);
+    fixture_profile.board.compact_tb6612 = true;
+    fixture_profile.board.guide_pwm = true;
+    fixture_profile.allow_motion = false;
+    fixture_profile.guide_min_us = 1400;
+    fixture_profile.guide_max_us = 1600;
+    init(&fixture_profile);
+}
+
+unsigned sdk_guide_pulse(void)
+{
+    return output_guide_us;
+}
+
 void sdk_boot_rehearsal(void)
 {
     sdk_boot(1);

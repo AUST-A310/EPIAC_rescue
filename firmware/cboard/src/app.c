@@ -25,7 +25,7 @@ bool app_config_valid(const app_config_t *c)
 {
     if (!drive_cal_valid(&c->drive) || !devices_config_valid(&c->devices) ||
         (c->devices.servo_observe_only && c->allow_motion) ||
-        (c->board.driver != BOARD_TB6612 && c->board.driver != BOARD_DRV8874) ||
+        !board_config_valid(c->board) ||
         c->board.servo_present != c->devices.servo_enabled ||
         c->board.i2c_present != c->devices.ads_enabled)
         return false;
@@ -36,6 +36,13 @@ bool app_config_valid(const app_config_t *c)
         (c->mode == PROFILE_RAISED && c->board.servo_present) ||
         (c->mode == PROFILE_DIAGNOSTIC && c->allow_motion))
         return false;
+    if (c->board.guide_pwm) {
+        if (c->mode != PROFILE_RAISED || c->allow_motion ||
+            c->guide_min_us < BOARD_GUIDE_MIN_US || c->guide_max_us > BOARD_GUIDE_MAX_US ||
+            c->guide_min_us >= c->guide_max_us)
+            return false;
+    } else if (c->guide_min_us || c->guide_max_us)
+        return false;
     const battery_cal_t *b = &c->battery;
     return !battery_configured(b) ||
            (b->raw_high <= 4095 && b->raw_high > b->raw_low && b->mv_high > b->mv_low &&
@@ -45,6 +52,8 @@ bool app_config_valid(const app_config_t *c)
 static void stop(rescue_app_t *a, enum stop_reason reason, uint32_t now)
 {
     board_drive_off();
+    board_guide_off();
+    a->guide_active = false;
     drive_stop(&a->drive);
     a->push_active = false;
     a->vision_seen = false;
@@ -127,6 +136,8 @@ void app_init(rescue_app_t *a, const app_config_t *c)
     /* Invalid profiles use their selected bridge wiring when possible, with auxiliaries off. */
     if (c->board.driver == BOARD_DRV8874)
         safe.driver = BOARD_DRV8874;
+    else
+        safe.compact_tb6612 = c->board.compact_tb6612;
     if (!board_init(valid ? c->board : safe))
         a->faults |= FAULT_BOARD;
     if (!valid)
@@ -159,7 +170,9 @@ static uint32_t capabilities(const rescue_app_t *a)
                 ? 64u
                 : 0) |
            (d->servo_enabled ? 128u | 256u : 0) | (d->ads_enabled ? 512u : 0) |
-           (a->cfg->allow_motion && !(a->faults & FAULT_CONFIG) ? 1024u : 0);
+           (a->cfg->allow_motion && !(a->faults & FAULT_CONFIG) ? 1024u : 0) |
+           (a->cfg->board.compact_tb6612 ? RL_CAP_COMPACT_TB6612 : 0) |
+           (a->cfg->board.guide_pwm && !(a->faults & FAULT_CONFIG) ? RL_CAP_GUIDE_PWM : 0);
 }
 
 static int16_t as_i16(float x)
@@ -440,6 +453,8 @@ static void ack(rescue_app_t *a, const rl_frame_t *f, enum rl_result code)
 
 static void end_setup(rescue_app_t *a)
 {
+    board_guide_off();
+    a->guide_active = false;
     a->push_active = false;
     a->vision_seen = false;
     a->state = MATCH_LOCKED;
@@ -458,7 +473,23 @@ static enum rl_result motion_request(rescue_app_t *a, const rl_frame_t *f, uint3
     if (a->faults)
         return RL_FAULT;
 
-    if (f->type == RL_WHEELS) {
+    if (f->type == RL_GUIDE_PWM) {
+        if (!a->cfg->board.guide_pwm)
+            return RL_UNAVAILABLE;
+        if (a->state != MATCH_SETUP)
+            return RL_STATE;
+        const uint16_t pulse_us = rl_get_u16(f->payload);
+        if (!pulse_us) {
+            end_setup(a);
+        } else {
+            if (pulse_us < a->cfg->guide_min_us || pulse_us > a->cfg->guide_max_us)
+                return RL_RANGE;
+            if (!board_guide_until(pulse_us, f->deadline_ms))
+                return RL_STATE;
+            a->guide_active = true;
+            a->guide_until = f->deadline_ms;
+        }
+    } else if (f->type == RL_WHEELS) {
         const int16_t left = rl_get_i16(f->payload), right = rl_get_i16(f->payload + 2);
         const int max = a->cfg->drive.max_mm_s;
         if (a->state != MATCH_RUNNING)
@@ -597,7 +628,7 @@ static void receive(rescue_app_t *a, const rl_frame_t *f, uint32_t now)
         ack(a, f, result);
         return;
     }
-    if (f->type == RL_WHEELS || f->type == RL_PUSH) {
+    if (f->type == RL_WHEELS || f->type == RL_PUSH || f->type == RL_GUIDE_PWM) {
         ack(a, f, motion_request(a, f, now));
         return;
     }
@@ -670,13 +701,16 @@ static void interlock(rescue_app_t *a, uint32_t now)
         }
     } else if (a->state == MATCH_SETUP) {
         if (key || a->faults || !battery_ok(a) || now - a->setup_started >= 15000 ||
-            (a->push_active && !rl_deadline_valid(now, a->push_until, MAX_LEASE_MS)))
+            (a->push_active && !rl_deadline_valid(now, a->push_until, MAX_LEASE_MS)) ||
+            (a->guide_active && !rl_deadline_valid(now, a->guide_until, MAX_LEASE_MS)))
             end_setup(a);
     }
     if (a->state == MATCH_LOCKED || a->state == MATCH_READY) {
-        const bool ready = a->cfg->allow_motion && a->session && !a->faults && a->drive.measured &&
-                           healthy_imu(a, now) && battery_ok(a) &&
-                           (!a->cfg->devices.servo_enabled || a->devices.state == DEV_IDLE);
+        const bool wheels_ready = a->cfg->allow_motion && a->drive.measured &&
+                                  healthy_imu(a, now) &&
+                                  (!a->cfg->devices.servo_enabled || a->devices.state == DEV_IDLE);
+        const bool ready = a->session && !a->faults && battery_ok(a) &&
+                           (wheels_ready || a->cfg->board.guide_pwm);
         a->state = ready ? MATCH_READY : MATCH_LOCKED;
         if (!ready)
             a->key_armed = false;
@@ -695,13 +729,14 @@ static void interlock(rescue_app_t *a, uint32_t now)
             a->released = false;
         } else if (a->key_armed && a->state == MATCH_READY && board_drive_clear_trip()) {
             if (now - a->key_pressed_at >= 2000) {
-                if (a->cfg->devices.servo_enabled) {
+                if (a->cfg->devices.servo_enabled || a->cfg->board.guide_pwm) {
                     a->state = MATCH_SETUP;
                     a->setup_started = now;
                 }
-            } else if (!field_profile(a->cfg) ||
-                       (a->vision_seen && rl_deadline_valid(now, a->vision_until, MAX_LEASE_MS) &&
-                        pusher_stowed(a, now))) {
+            } else if (a->cfg->allow_motion &&
+                       (!field_profile(a->cfg) ||
+                        (a->vision_seen && rl_deadline_valid(now, a->vision_until, MAX_LEASE_MS) &&
+                         pusher_stowed(a, now)))) {
                 a->vision_seen = false;
                 a->state = MATCH_RUNNING;
                 a->started = now;

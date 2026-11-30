@@ -38,9 +38,10 @@ BATTERY = {
 ADC = {"raw_zero": (-32768, 32767), "units_per_kcount": (-(2**31), 2**31 - 1)}
 
 
-def template(mode="match"):
+def template(mode="match", wiring="legacy"):
     return {
         "driver": "tb6612",
+        **({"wiring": wiring} if wiring != "legacy" else {}),
         "drive": {
             "circumference_mm": [None, None],
             "counts_per_turn": [None, None],
@@ -91,13 +92,21 @@ def generate(data, mode="match"):
     """Validate values and format trusted field names with numeric-only C literals."""
     if mode not in ("match", "rehearsal"):
         raise ValueError("mode must be match or rehearsal")
-    _keys(data, template(mode), "top level")
+    fields = set(template(mode))
+    if isinstance(data, dict) and "wiring" in data:
+        fields.add("wiring")
+    _keys(data, fields, "top level")
+    wiring = data.get("wiring", "legacy")
+    if wiring not in ("legacy", "compact"):
+        raise ValueError("wiring must be legacy or compact")
     drivers = {"tb6612": "BOARD_TB6612", "drv8874": "BOARD_DRV8874"}
     if not isinstance(data["driver"], str) or data["driver"] not in drivers:
         raise ValueError(
             "driver must be tb6612 or drv8874 according to physical wiring"
         )
     d, s, b, adc = (data[k] for k in ("drive", "servo", "battery", "ads"))
+    if wiring == "compact" and (data["driver"] != "tb6612" or mode != "rehearsal" or adc is not None):
+        raise ValueError("compact wiring requires TB6612 rehearsal and ads=null")
     _keys(d, template()["drive"], "drive")
     if mode == "match":
         _keys(s, SERVO, "servo")
@@ -122,6 +131,8 @@ def generate(data, mode="match"):
         )
     devices = [".servo_enabled = false"]
     board = [f".driver = {drivers[data['driver']]}"]
+    if wiring == "compact":
+        board.append(".compact_tb6612 = true")
     if mode == "match":
         devices = [".servo_enabled = true", *_fields(s, SERVO)]
         if abs(s["end_ticks"] - s["home_ticks"]) <= 2 * s["tolerance_ticks"]:
@@ -194,10 +205,13 @@ def main():
     build.add_argument("header_path", type=Path)
     for sub in (blank, build):
         sub.add_argument("--mode", choices=("match", "rehearsal"), default="match")
+    blank.add_argument("--wiring", choices=("legacy", "compact"), default="legacy")
     build.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if args.action == "template":
-        print(json.dumps(template(args.mode), indent=2))
+        if args.wiring == "compact" and args.mode != "rehearsal":
+            parser.error("compact wiring uses --mode rehearsal")
+        print(json.dumps(template(args.mode, args.wiring), indent=2))
         return
     try:
         if args.header_path.resolve() == args.json_path.resolve():

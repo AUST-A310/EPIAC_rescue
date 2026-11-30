@@ -388,6 +388,18 @@ class CBoard:
         kwargs = dict(observed_at_ms=observed_at_ms, lease_ms=lease_ms)
         return self.home_pusher(**kwargs) if extent_permille is None else self.position_pusher(extent_permille, **kwargs)
 
+    def set_guide_pulse(self, pulse_us: int, *, observed_at_ms: int,
+                        lease_ms: int = 100) -> Ack:
+        """Request a PWM pulse width in µs in the servo-only KEY SETUP window.
+
+        Zero stops the pulse train and exits SETUP. Repeat a nonzero request to
+        keep it active. ACK confirms the request, and the linkage is observed separately.
+        """
+        if not self.supports(Capability.GUIDE_PWM):
+            raise UnsupportedFeature("this firmware does not advertise the SPT5425LV bench")
+        times = self._timing(observed_at_ms, lease_ms)
+        return self._action(self._client.guide_pwm(pulse_us, *times))
+
     def emergency_stop(self) -> Ack:
         """Immediate terminal STOP; usable before handshake and without clock synchronization."""
         self._open()

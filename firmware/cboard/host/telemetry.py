@@ -31,6 +31,8 @@ class Capability(IntFlag):
     MOTION_ENABLED = 1 << 10
     EXTENDED_CONTROL = 1 << 11
     IDENTITY = 1 << 12
+    COMPACT_TB6612 = 1 << 13
+    GUIDE_PWM = 1 << 14
 
 
 class MatchState(IntEnum):
@@ -101,6 +103,7 @@ class RequestType(IntEnum):
     STATUS_QUERY = wire.STATUS_QUERY
     WHEELS = wire.WHEELS
     PUSH = wire.PUSH
+    GUIDE_PWM = wire.GUIDE_PWM
     STOP = wire.STOP
 
 
