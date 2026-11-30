@@ -58,12 +58,14 @@ SPT5425LV 红线接独立 **5.0 V 降压 `OUT+`**，棕线直接接该模块的 
 flowchart LR
     BAT[电池] --> SW[保险和总开关]
     SW --> CB[C 板 XT30]
-    SW --> VM[TB6612 动力支路]
+    SW -->|VM| DRIVER[TB6612 驱动板]
     SW --> CAM5[相机 5 V 降压]
     SW --> SER5[舵机 5 V 降压]
-    CAM5 --> CAM[MaixCAM2]
-    SER5 --> SPT[SPT5425LV]
-    CB -->|八针 IO 和四针 1| VM
+    CAM5 -->|Type-C| CAM[MaixCAM2]
+    SER5 -->|红线和棕线| SPT[SPT5425LV]
+    CB -->|八针 IO 和四针 1 接控制输入| DRIVER
+    DRIVER -->|AO1 AO2 和 BO1 BO2| MOTORS[左右电机]
+    ENC[左右编码器] -->|C1 C2 C5 C6| CB
     CB -->|四针 2 到橙线| SPT
     CB <-->|三针 UART1| CAM
 ~~~
