@@ -1,41 +1,52 @@
-# 工创大赛 · 智能救援
+# 工创大赛 · 智能救援 / EPIAC Rescue
 
-安徽理工大学计算机科学与工程学院 A310 智能创新实验室
+安徽理工大学计算机科学与工程学院 A310 智能创新实验室的第十届中国大学生工程实践与创新能力大赛智能救援项目。项目已结项，仓库保留源代码、设计记录，以及可在电脑上复现的测试和回放。
 
-2027 年第十届中国大学生工程实践与创新能力大赛 · 智能+工程创新赛道
+## 值得参考的实现
 
-现车使用 MG513X（12 V、1∶28、500 线 GMR）、65 mm 橡胶轮、190 mm 轮距、TB6612、大疆 C 板与 MaixCAM2 4GB。当前底盘和相机可用于逐轮验证、训练实例分割和标准场地 180 秒无接触演练。正式转运使用居中开放导片与带原点、位置反馈的单轴推杆，目标始终由地面支承。
+- **把实时控制留在 C 板。** C 板负责双轮编码器、轮速闭环和执行器联锁，MaixCAM2 负责视觉与任务决策。双向协议用会话、序号和反馈关联指令，KEY、超时停轮及执行器互锁可在主机测试中复现。[控制固件与协议](firmware/cboard/README.md)
+- **从原始计数重建运动。** 定位台按板端时间积分双轮累计计数，处理回绕、采样中断和会话切换，并支持按同一坐标系叠加带时间戳的位姿观测。定轮径、轮距及检查闭环漂移的方法可以迁移到其他差速底盘。[里程计与标定](tools/field_viewer/README.md)
+- **把策略复盘和实车验收连起来。** 合成事件可以重复触发观测过期、目标遮挡、停轮与到位核验。实车日志通过事件、帧号和回执关联原始图像，方便定位是哪一步失去证据。[视觉策略与回放](maixcam2/docs/strategy.md) · [日志字段](maixcam2/docs/logs.md)
 
-## 从这里上车
+## 在电脑上复现
 
-| 任务 | 入口 |
-| --- | --- |
-| 现车 TB6612、两轮编码器、MaixCAM2 与 SPT5425LV 接线 | [整车接线、针脚和上电顺序](firmware/cboard/docs/compact-wiring.md) |
-| 电脑上查看编码器实时位姿和轨迹 | [场地定位 Viewer](tools/field_viewer/README.md) |
-| 明天从接线、采图一路做到全场复盘 | [整车联调手册](maixcam2/docs/field-day.md) |
-| 下载当前相机包和紧凑线束固件 | [当前构建制品](firmware/cboard/docs/compact-wiring.md#上电顺序) |
-| 下载原线束现场包 | [候选发布](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.24-rc.1) · [上一个可回退版本](https://github.com/AUST-A310/EPIAC_rescue/releases/tag/rescue-2026.11.23-baseline) |
-| 从零标注、在 Mac 训练并编译 AX620E | [数据、训练、板上评估](maixcam2/docs/models.md) |
-| 查相机应用、赛场策略和统计口径 | [相机命令与接线](maixcam2/README.md) · [策略与回放](maixcam2/docs/strategy.md) · [日志字段](maixcam2/docs/logs.md) |
+### 编码器定位台
 
-## C 板固件与联调
+直接在桌面浏览器打开 [tools/field_viewer/index.html](tools/field_viewer/index.html)，选择「演示」查看合成轨迹，或导入 JSONL 记录复算。安装 Node.js 18+ 和 Python 3 后可运行算法与数据流测试。
 
-[固件、构建与接口索引](firmware/cboard/README.md) · [实车引脚表](firmware/cboard/docs/board.md) · [Maix 双向协议](firmware/cboard/docs/protocol.md) · [上板与赛前检查](firmware/cboard/docs/commissioning.md)
+```sh
+cd tools/field_viewer
+node --test test_odometry.js
+python3 -m unittest test_bridge
+```
 
-视觉组可直接导入 Python 包 `rescue_cboard`。从[MaixCAM2 调用 C 板的完整 API](firmware/cboard/docs/maix-api.md)查运动与推杆方法、反馈类型和异常，从[只读上电示例](firmware/cboard/examples/maix_preflight.py)开始联调。
+### C 板控制逻辑
 
-现车 TB6612 的左轮为 B/E2/TIM8，右轮为 A/E1/TIM1。紧凑线束把三根方向线移到八针 IO 和四针 UART2，PWM 排上只剩两轮编码器。SPT5425LV 用四针 UART2 的 PA9 输出 PWM，舵机与架空轮检各用对应镜像。扩展配置另有双 DRV8874、STS3215 反馈推杆和 ADS1015。
+在仓库根目录运行以下命令。需要 C11 编译器、CMake 3.20+ 和 Python 3.10+。测试涵盖协议收发、控制状态、设备接口、主机 SDK 以及模拟寄存器上的引脚映射。
 
-## 设计与验证
+```sh
+cmake -S firmware/cboard -B build/cboard-host
+cmake --build build/cboard-host
+ctest --test-dir build/cboard-host --output-on-failure
+```
 
-| 队员要解决的问题 | 入口 |
-| --- | --- |
-| 第一件怎样得分，哪些动作会结束本轮？ | [赛题、评分与待澄清动作](docs/competition/rules.md) |
-| 车头如何过带、如何越沿，整车按多少质量设计？ | [底盘、开放推头与执行器](docs/design/mechanical.md) · [机构原理图](docs/assets/open-push.png) |
-| 格氏 2600 mAh 电池如何给双驱动、C 板、相机和舵机供电？ | [配电设计、接线与上电试验](docs/design/power.md) · [配电原理图](docs/assets/power-tree.png) |
-| 相机怎样确认单件，车如何脱离密排并判定交付？ | [自主运行与两板接口](docs/design/autonomy.md) |
-| 先做哪些样件，怎样决定能否进入对抗训练？ | [采购顺序、G0–G5 验收与备赛节奏](docs/validation/acceptance.md) |
+### 180 秒合成演练
 
-**第一个实车问题**是命题图 6 的中央首绿。按完整 20 件摆阵，在不同起点拍下车头到达接触面、绿块脱离邻件、完整进入己方物资区的连续过程。若外围物体封住通道，记录具体姿态与裁判口径。单件空场试验另外计数。
+使用 Python 3.10+，在仓库根目录运行以下命令。生成器会创建一轮红方差速底盘演练的场地图、配置和事件，再由回放程序比较决策结果。
 
-[救援团队](https://github.com/orgs/AUST-A310/teams/engineering-innovation-rescue) · [任务与问题](https://github.com/AUST-A310/EPIAC_rescue/issues) · [赛事通知](https://gxzx.cug.edu.cn/info/1151/1191.htm)
+```sh
+cd maixcam2
+replay_dir="$(mktemp -d)/red-field-rehearsal"
+python3 examples/replay/rehearse.py "$replay_dir" --team red
+python3 main.py replay "$replay_dir/rehearse.json" "$replay_dir/events.jsonl" --compare
+```
+
+## 硬件与验证范围
+
+项目以大疆 C 板、MaixCAM2、TB6612 双 H 桥和带编码器的 MG513X 双轮底盘为参考。接线、引脚复用、驱动电源和上电顺序请查[紧凑线束手册](firmware/cboard/docs/compact-wiring.md)。部署前按[阶段验收记录](docs/validation/acceptance.md)复核实体 KEY、轮向、供电、制动和机构行程，再使用实测参数进行场地联调。
+
+结项时复跑了 9 项 C 板主机测试、8 项定位台测试和红方 180 秒合成回放。回放比对了 4,500 次决策，结果一致。实车调试记录见阶段验收文档，规则以赛事通知为准。[赛题与规则来源](docs/competition/rules.md) · [历史发布](https://github.com/AUST-A310/EPIAC_rescue/releases)
+
+## 许可
+
+仓库原创代码和文档使用 [MIT 许可证](LICENSE)。第三方工具、依赖及链接指向的原始资料按各自许可使用。
