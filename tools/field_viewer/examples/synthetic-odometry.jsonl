@@ -1,0 +1,9 @@
+{"event":"viewer_setup","version":1,"source":"demo","geometry":{"leftMm":65,"rightMm":65,"trackMm":190,"leftCpr":56000,"rightCpr":56000},"origin":{"x":0.5,"y":0.5,"yaw":0},"use_fix":true}
+{"event":"encoder","session":7,"encoder_ms":1000,"left_counts":0,"right_counts":0}
+{"event":"encoder","session":7,"encoder_ms":1200,"left_counts":28000,"right_counts":28000}
+{"event":"encoder","session":7,"encoder_ms":1400,"left_counts":56000,"right_counts":56000}
+{"event":"pose_fix","session":7,"encoder_ms":1300,"x":0.66815,"y":0.515,"yaw":0.1}
+{"event":"encoder","session":7,"encoder_ms":1600,"left_counts":70000,"right_counts":84000}
+{"event":"encoder","session":7,"encoder_ms":1800,"left_counts":75600,"right_counts":95200}
+{"event":"encoder","session":7,"encoder_ms":2350,"left_counts":81200,"right_counts":100800}
+{"event":"encoder","session":7,"encoder_ms":2550,"left_counts":86800,"right_counts":106400}

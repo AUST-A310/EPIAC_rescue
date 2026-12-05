@@ -71,6 +71,9 @@ def build(output, fields=(), *, observe_model=None, image_size=(384, 288)):
         raise ValueError("matching C-board SDK missing")
     files = {str(p.relative_to(root)): p.read_bytes() for p in app}
     files.update({"rescue_cboard/" + p.name: p.read_bytes() for p in sdk})
+    license_file = root.parent / "LICENSE"
+    if license_file.is_file():
+        files["LICENSE"] = license_file.read_bytes()
     if observe_model is not None:
         from rescue_vision.perception import validate_vision
 

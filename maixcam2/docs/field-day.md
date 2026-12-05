@@ -1,6 +1,6 @@
 # 从第一次接线到一轮 180 秒演练
 
-现有的 MG513X 双轮底盘和 MaixCAM2 可以参加整场无接触演练。把物块固定在场上，车在首绿外停稳观察，再空车到己方物资区外停稳观察。完成两个端点才记一次访问。后续黑件对应物资区，伤员对应医疗区。车上安装并验收反馈推杆后，用同一套视觉和底盘接口进入正式转运。
+本手册记录装车后的实地联调流程。无接触演练固定场上物块，车在首绿外停稳观察，再空车到己方物资区外停稳观察。完成两个端点才记一次访问。后续黑件对应物资区，伤员对应医疗区。安装并验收反馈推杆后，可用同一套视觉和底盘接口试验正式转运。 [已验证和待补证据](https://github.com/AUST-A310/EPIAC_rescue/blob/main/docs/status.md)
 
 | 当天要得到的证据 | 使用位置 | 通过后保留 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 
 ## 1. 接线、采图和采样
 
-现车换成紧凑线束或安装 SPT5425LV 时，从[整车针脚、供电与上电顺序](../../firmware/cboard/docs/compact-wiring.md)开始。四针 UART2 分给 AIN2 和舵机，MaixCAM2 走三针 UART1。先做舵机中位，再刷对应镜像验左右轮。
+使用紧凑线束或安装 SPT5425LV 时，从[整车针脚、供电与上电顺序](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/compact-wiring.md)开始。四针 UART2 分给 AIN2 和舵机，MaixCAM2 走三针 UART1。舵机中位和架空轮检分别使用对应镜像。
 
 从对应版本下载 `rescue-maixcam2.zip`，将解压后的整个目录传到相机。换紧凑线束用同一次提交的相机包和 C 板制品。在相机目录执行下面的命令。校验能发现漏传、传错和文件损坏。每个输出使用新路径。C 板固件按用途选取，第一次上电用 `diagnostic.hex`。覆盖旧镜像前保留原始 Flash 备份，烧录后用下载器做读回验证。串口使用 3.3 V、115200 8N1，两板各自供电。Maix A21/TX → C 板外壳 UART1 的 3 脚 RX，A22/RX ← 2 脚 TX，GND ↔ 1 脚。此接口对应 STM32 USART6。[固件接线与测点](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/board.md) · [MaixCAM2 官方 UART 引脚表](https://wiki.sipeed.com/maixpy/doc/en/peripheral/uart.html)
 
@@ -49,24 +49,21 @@ python3 main.py bench-wheels --wiring compact --case all --speed-mm-s 50 --pulse
 
 ## 3. 在 Mac 训练并编译 MaixCAM2 模型
 
-从仓库 `maixcam2/` 目录执行工作站命令。把自己的原图、标注与赛用测量放在独立工作目录。下面用 `FIELD` 表示这个目录，后续 Mac 命令复用它。
+首次按[模型手册](models.md#训练导出和部署)准备 Python 3.12、训练环境和 Pulsar2。沿用其中设定的 `py` 作为训练解释器，并确保目标 Lima 或 Docker 容器可启动编译器。在源码仓库内执行下列命令。工作目录示例用 `mktemp` 创建，长期保存测量时可改成自己的目录。
 
 ```sh
-cd "$HOME/workspace/EPIAC_rescue/maixcam2"
-FIELD="$HOME/rescue-field/day1"
-mkdir -p "$FIELD"
-RESCUE_TOOLS="$HOME/Library/Application Support/EPIAC-rescue"
-RESCUE_PY="$RESCUE_TOOLS/train-venv/bin/python"
-export LIMA_HOME="$HOME/.epi-rescue-lima"
-"$RESCUE_TOOLS/lima-2.3/bin/limactl" start --tty=false epi-rescue
-"$RESCUE_PY" training/mac_pipeline.py doctor --runtime lima
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT/maixcam2"
+FIELD="$(mktemp -d)"
+RESCUE_PY="$py"
+"$RESCUE_PY" training/mac_pipeline.py doctor --runtime auto
 ```
 
 把板上各场次放到 `$FIELD/sessions/<场次>/images/`，在相邻的 `labels/` 放同名 YOLO 实例多边形。按整场分 train、val、test 三组并写成 `$FIELD/split.json`。量化至少需要 20 张训练组原图；这只决定标定工具能否运行。模型质量用独立留出场次判定。
 
 ```sh
 "$RESCUE_PY" training/dataset.py "$FIELD/sessions" "$FIELD/split.json" "$FIELD/prepared"
-"$RESCUE_PY" training/mac_pipeline.py all "$FIELD/prepared/dataset.yaml" "$FIELD/train-01" --epochs 100 --runtime lima
+"$RESCUE_PY" training/mac_pipeline.py all "$FIELD/prepared/dataset.yaml" "$FIELD/train-01" --epochs 100 --runtime auto
 ```
 
 训练结束后可先生成专用观察包，直接查看真实 NPU 输出与推理延时。MaixVision 运行这个包的整个项目即可预览所带的模型。默认原图尺寸为 384×288，其他训练尺寸通过 `--input-size 宽 高` 指定。
@@ -92,12 +89,10 @@ open "$FIELD/survey.html"
   --image "$FIELD/original.jpg" --report-dir "$FIELD/ground-review"
 ```
 
-先生成只含轮驱的板端表单，填好第 2 步实测值再编译。以下环境变量指向本机已有的 CMake、Arm 工具链。测量表和生成的镜像留在工作目录。
+先生成只含轮驱的板端表单，填好第 2 步实测值再编译。电脑的 `PATH` 需能找到 CMake 和含 newlib 的 Arm GNU Toolchain。测量表和生成的镜像留在工作目录。 [构建与制品指南](https://github.com/AUST-A310/EPIAC_rescue/blob/main/docs/getting-started.md#5-构建并核对分发包)
 
 ```sh
-CBOARD="$HOME/workspace/EPIAC_rescue/firmware/cboard"
-BOARD_TOOLS="$RESCUE_TOOLS/cboard"
-export PATH="$BOARD_TOOLS/venv/bin:$BOARD_TOOLS/arm-gnu-15.3.rel2/bin:$PATH"
+CBOARD="$REPO_ROOT/firmware/cboard"
 "$RESCUE_PY" "$CBOARD/tools/match_profile.py" template --mode rehearsal --wiring compact > "$FIELD/wheels.json"
 # 填好 wheels.json 后执行
 "$RESCUE_PY" "$CBOARD/tools/match_profile.py" build "$FIELD/wheels.json" "$FIELD/wheels.h" \
@@ -107,13 +102,14 @@ cmake -S "$CBOARD" -B "$FIELD/arm-rehearsal" -DCMAKE_TOOLCHAIN_FILE="$CBOARD/cma
 cmake --build "$FIELD/arm-rehearsal"
 ```
 
-在这台 Mac 上，pyOCD 及 STM32F4 设备包已有本机安装。用新建的备份目录双读 1 MiB 用户 Flash 并比对。烧录阶段保持 VM 断开、C 板单独供电。示例中构建目录来自同一套 HEX/BIN，pyOCD 的 compare 会读目标 Flash 并逐字节比较。切换 diagnostic 或 raised 时，将命令中的文件名换为同次发布的一对文件。
+在连接下载器前准备 pyOCD 和匹配的 STM32F4 CMSIS-Pack，将 `PACK` 设为该文件的绝对路径。用新建的备份目录双读 1 MiB 用户 Flash 并比对。烧录阶段保持 VM 断开、C 板单独供电。示例中构建目录来自同一套 HEX/BIN，pyOCD 的 compare 会读目标 Flash 并逐字节比较。切换 diagnostic 或 raised 时，将命令中的文件名换为同次发布的一对文件。
 
 ```sh
-PACK="$BOARD_TOOLS/Keil.STM32F4xx_DFP.3.1.1.pack"
-pyocd list --no-config
 (
   set -e
+  : "${PACK:?请先把 PACK 设为 STM32F4 CMSIS-Pack 的绝对路径}"
+  test -f "$PACK"
+  pyocd list --no-config
   mkdir "$FIELD/before-rehearsal"
   cd "$FIELD/before-rehearsal"
   pyocd commander --no-config --pack "$PACK" -t stm32f407ighx -f 1000000 \
@@ -121,9 +117,15 @@ pyocd list --no-config
   cmp first.bin second.bin
   test "$(wc -c < first.bin)" -eq 1048576
 )
-# 上述备份成功、确认仅连接本车探头并断开动力后，从构建目录烧录并核查 compare 结果
+```
+
+确认备份核对通过、仅连接本车探头且已断开动力后，再执行烧录。检查读回比较结果并保留记录。
+
+```sh
 (
   set -e
+  cmp "$FIELD/before-rehearsal/first.bin" "$FIELD/before-rehearsal/second.bin"
+  test "$(wc -c < "$FIELD/before-rehearsal/first.bin")" -eq 1048576
   cd "$FIELD/arm-rehearsal"
   pyocd load --no-config --pack "$PACK" -t stm32f407ighx -f 1000000 -e sector rescue.hex
   pyocd commander --no-config --pack "$PACK" -t stm32f407ighx -f 1000000 \

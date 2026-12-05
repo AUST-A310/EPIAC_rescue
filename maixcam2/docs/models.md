@@ -62,7 +62,7 @@ python3 -m rescue_vision.colour evaluate --predictions review-green --truth hand
 
 ## 训练、导出和部署
 
-这台 Apple Silicon Mac 使用 Python 3.12 原生训练，AX620E 编译使用同机的 Lima 虚拟机与官方 Pulsar2 6.0 镜像。工具存放在当前用户的应用支持目录。新 Mac 可执行 `python3.12 training/setup_mac.py`。首次需要联网下载约 5.48 GB 的 AX 官方文件及 Ubuntu 镜像，Lima 为这一个项目保留 6 GiB 内存和最高 40 GiB 的稀疏虚拟磁盘。退出使用后可通过下面的停止命令释放内存。[官方镜像](https://huggingface.co/AXERA-TECH/Pulsar2/tree/main/6.0) · [Lima Rosetta](https://lima-vm.io/docs/config/multi-arch/)
+在 Apple Silicon Mac 上，训练使用原生 Python 3.12，AX620E 编译使用 Lima 和官方 Pulsar2 6.0 镜像。新环境从仓库的 `maixcam2/` 目录执行 `python3.12 training/setup_mac.py`，脚本会安装用户级工具与训练环境。首次需要联网下载约 5.48 GB 的 AX 文件和 Ubuntu 镜像，Lima 为该实例配置 6 GiB 内存与 40 GiB 稀疏虚拟磁盘。停用可通过下文命令停止虚拟机。 [官方镜像](https://huggingface.co/AXERA-TECH/Pulsar2/tree/main/6.0) · [Lima Rosetta](https://lima-vm.io/docs/config/multi-arch/)
 
 ```sh
 tools="$HOME/Library/Application Support/EPIAC-rescue"
@@ -104,10 +104,10 @@ export LIMA_HOME="$HOME/.epi-rescue-lima"
 
 ## 在 MaixCAM2 上用同一批留出图验证 INT8
 
-把原始分辨率的测试场次照片复制到板上，使用已编译的比赛模型配置。以下命令仅读取照片和 NPU，输出每帧十类原始模型二值掩膜、过滤后的实例叠加图及离线 `scenes.jsonl`。每类 PNG 是所有同类实例的像素并集，零检出时生成全黑掩膜。使用模型中的输入色序读取图片，绝不隐式拉伸。[MaixPy 图像文件加载](https://wiki.sipeed.com/maixpy/api/maix/image.html)
+把原始分辨率的测试场次照片复制到板上，使用由 `bundle.py --observe-model` 生成的 `config/observe.json`，或使用自己的现成 AX 配置。以下命令仅读取照片和 NPU，输出每帧十类原始模型二值掩膜、过滤后的实例叠加图及离线 `scenes.jsonl`。每类 PNG 是所有同类实例的像素并集，零检出时生成全黑掩膜。使用原图分辨率和模型的输入色序。 [MaixPy 图像文件加载](https://wiki.sipeed.com/maixpy/api/maix/image.html)
 
 ```sh
-python3 -m rescue_vision.offline config/match.template.json review-ax-test sessions/day3-blue/images/*.jpg
+python3 -m rescue_vision.offline config/observe.json review-ax-test sessions/day3-blue/images/*.jpg
 python3 -m rescue_vision.colour evaluate --predictions review-ax-test --truth hand-labels-day3 --labels green core injured hazard opponent free
 ```
 
@@ -118,7 +118,7 @@ python3 -m rescue_vision.colour evaluate --predictions review-ax-test --truth ha
 `rescue_vision.offline` 同时保存每个独立实例的局部 mask 和 `instances.jsonl`，其中包含场次、来源图片 SHA-256、类、分数及原图矩形。一次传入完整测试组可避免漏帧。举例将整个 `prepared-dataset/images/test/` 复制到板上并保留其场次子目录。下例的通配符适用于 JPG 图片，混合格式时把各扩展名对应的文件都传入。
 
 ```sh
-python3 -m rescue_vision.offline config/match.template.json review-int8 prepared-dataset/images/test/*/*.jpg
+python3 -m rescue_vision.offline config/observe.json review-int8 prepared-dataset/images/test/*/*.jpg
 # 在 Mac 用从板上带回的 review-int8/ 执行
 "$py" training/evaluate_instances.py prepared-dataset review-int8 --weights runs/rescue-01/weights/best.pt --conf 0.45 --iou 0.45 --output report-int8.json
 ```
@@ -154,7 +154,7 @@ CPU 输入为 RGB、NCHW、FP32 除以 255，五输出转成与 NPU 相同的布
 
 2026-11-24 在 M3 MacBook Air 上用 20 张训练图、4 张验证图和 4 张测试图跑通了一整轮。三组分别来自不同的合成几何图案场次。随机初始化训练一个 epoch 得到 PT，复导出的 ONNX 与送入芯片编译器的文件逐字节一致。官方 Pulsar2 6.0（提交 `48520c11`）在本机 Lima/Rosetta 环境完成 NPU2 和 NPU1 编译，两份文件分别为 3,067,115 和 3,216,359 字节。两个已编译图均经解析确认，输入为 `uint8 [1,288,384,3]`，输出为上表所列的五个 float32 张量。两种模式均通过编译器指令级检查。
 
-另将一张留出合成 RGB 图通过 `pulsar2 run` 输入已编译的 NPU2。取回五个输出，与相同输入的浮点 ONNX 逐张量比较，最低余弦相似度为 0.999968。同帧在置信度 0.35 下输出零个实例。队内实物识别、底盘联动和板上延时需用实际比赛模型和 MaixCAM2 分别验收。本地烟测样例的目录为 `~/Library/Application Support/EPIAC-rescue/verification/synthetic-seg-384x288/`，其中 `deploy/`、合成测试图、源权重指纹和编译日志仅供无动力加载核验。[AX620E 官方模拟器说明](https://pulsar2-docs.readthedocs.io/en/latest/user_guides_quick/quick_start_ax620e.html)
+另将一张留出合成 RGB 图通过 `pulsar2 run` 输入已编译的 NPU2。取回五个输出，与相同输入的浮点 ONNX 逐张量比较，最低余弦相似度为 0.999968。同帧在置信度 0.35 下输出零个实例。此实验验证了合成样本的转换链路。队内实物识别、底盘联动和板上延时需用实际比赛模型和 MaixCAM2 分别验收。 [AX620E 官方模拟器说明](https://pulsar2-docs.readthedocs.io/en/latest/user_guides_quick/quick_start_ax620e.html)
 
 ## 上车验收记录
 

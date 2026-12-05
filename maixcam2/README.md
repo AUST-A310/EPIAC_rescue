@@ -1,6 +1,6 @@
 # MaixCAM2 智能救援上位机
 
-相机负责分割、决定推哪一件、计算底盘速度和确认落区。大疆 C 板负责轮速闭环、执行器位置与原点、命令超时和实体 KEY。两板使用同一时基下的图像时间戳；每帧只授权一个短时动作。相机没看到新证据时，轮子停下。现有底盘和相机可先完成架空轮检，再在标准场地做 180 秒无接触访问。明天按[整车联调手册](docs/field-day.md)逐步验收，从记录第一张原图到带回整场决策日志。
+相机负责分割、估计场地位姿、生成任务意图和确认落区。大疆 C 板负责轮速闭环、执行器位置与原点、命令超时和实体 KEY。运行时把相机的采集时刻与 C 板采样对齐，用新鲜证据生成短时动作请求。先用[电脑离线回放](https://github.com/AUST-A310/EPIAC_rescue/blob/main/docs/getting-started.md#3-回放短用例并生成整轮报告)了解输入输出，再按[整车联调手册](docs/field-day.md)分阶段验证接线、实地测量、帧龄与控制。 [当前证据](https://github.com/AUST-A310/EPIAC_rescue/blob/main/docs/status.md)
 
 ## 安装到相机
 
@@ -18,7 +18,7 @@ python3 main.py --help
 python3 main.py
 ```
 
-## 明天用底盘和相机联调
+## 初次底盘与相机联调
 
 | 顺序 | 操作 | 通过条件 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ python3 main.py
 | 2 · 握手 | TB6612 的 VM 保持断开。C 板运行本仓库二进制协议固件，接通 C 板和相机电源，执行下面的 `probe`。 | 收到 WELCOME、STATUS，并在扩展控制协议下读到 PROFILE、FEEDBACK。旧工程的串口文本或独立台架固件需先换为仓库配套镜像。 |
 | 3 · 采图 | 在镜头最终安装位置放真实绿块。分别采近处、远处、强反光和空场图。 | 原图及帧号写入新目录，画面能分辨绿块接地边。 |
 | 4 · 调色 | 从原图中选绿块内部 ROI，计算 LAB 范围并写入 `config/bench.json` 的 `vision.lab_thresholds.green`。执行 `observe`。 | 左、中、右放置时，轮廓分别出现在对应位置；移走后消失。示例阈值只作初次观察。 |
-| 5 · 架空对准 | 按[现车线束](../firmware/cboard/docs/compact-wiring.md)选对应轮检配置，紧凑线束用 `tb6612_compact_raised.h`，量左右轮接地中心之间的距离。在 bench 配置副本中填写实测相机输入延迟。固定车身、两轮悬空，接通驱动电源，启动 `align`。C 板 READY 后短按并松开实体 KEY。 | 绿块在右时给向右原地转向，在左时反向；居中、丢失或同时出现两块时归零。首次观察至少三帧。再按 KEY 终止本轮。 |
+| 5 · 架空对准 | 按[线束手册](https://github.com/AUST-A310/EPIAC_rescue/blob/main/firmware/cboard/docs/compact-wiring.md)选对应轮检配置，紧凑线束用 `tb6612_compact_raised.h`，量左右轮接地中心之间的距离。在 bench 配置副本中填写实测相机输入延迟。固定车身、两轮悬空，接通驱动电源，启动 `align`。C 板 READY 后短按并松开实体 KEY。 | 绿块在右时给向右原地转向，在左时反向；居中、丢失或同时出现两块时归零。首次观察至少三帧。再按 KEY 终止本轮。 |
 
 ```sh
 python3 main.py probe

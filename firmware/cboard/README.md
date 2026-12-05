@@ -2,11 +2,11 @@
 
 适用于大疆 RoboMaster C 型板 STM32F407IGH6。C 板负责轮速、执行器、电源监测、物理启动和停车。MaixCAM2 负责队色和起点选择、目标识别、避障、交付判断与计分。两端通过 USART6 交换带采样时刻的数据。默认构建允许读数和通信，关闭动力。
 
-**MaixCAM2 策略开发从[相机调用 C 板 API](docs/maix-api.md)开始。** 其中列出全部动作与读取方法、参数单位、返回类型、超时处理、版本协商和逐拍交付示例。
+第一次阅读可先跑[主机回归](../../docs/getting-started.md#2-运行-c-板主机回归)，再看[相机调用 C 板 API](docs/maix-api.md)的命令、单位、状态回读和逐拍交付示例。实物选镜像前先核对用途与线束。 [发布版本与制品](../../docs/getting-started.md#选择固件与相机包)
 
 | 集成任务 | 查阅与调用 |
 | --- | --- |
-| TB6612 紧凑线束、MaixCAM2、SPT5425LV、换线和上电 | [现车接线表与测试命令](docs/compact-wiring.md) |
+| TB6612 紧凑线束、MaixCAM2、SPT5425LV、换线和上电 | [接线方案与测试命令](docs/compact-wiring.md) |
 | 原线束、引脚复用、TIM1/8 编码器、BMI088、IST8310、ADC、指示灯、蜂鸣器、SWD | [板卡手册与测点](docs/board.md) · [board.h](include/rescue/board.h) |
 | 物理左／右轮、速度斜坡、前馈与 PI、堵转和反向检测 | [control.h](include/rescue/control.h) · [控制实现](src/control.c) |
 | 比赛时钟、按键、命令续期、互锁、故障与状态 | [app.h](include/rescue/app.h) · [现场操作与验收](docs/commissioning.md) |
@@ -41,11 +41,11 @@ cmake --build build-raised
 
 紧凑线束编译时用 `profiles/tb6612_compact_raised.h` 或 `profiles/tb6612_compact_servo.h` 替换上述头文件，分别生成架空轮检或舵机点测镜像。前者短按 KEY 放行轮检，后者长按 KEY 松开进入 SETUP，轮驱锁定。[新线束的两个制品和使用方法](docs/compact-wiring.md#上电顺序)
 
-## 当前实物证据
+## 历史台架与当前验证范围
 
 2026-11-23 在这台车上逐轮手拨并架空点测，确认物理左轮接 B/E2/TIM8，右轮接 A/E1/TIM1。两轮各自前进时对应的 TB6612 输入均为 IN1/IN2=0/1。前向采样增量为左 +3326、右 +3273，后退为左 −2646、右 −2542；各主动窗口内，另一侧编码器计数范围均为 0。该台架记录使用了当时的诊断程序。
 
-本目录的新实现从复位入口到通信协议独立编写。验证分为主机回归、C/Python 互操作与 Cortex-M4F 构建。新固件的上板复验、实体 USART6 双向通信、负载下的闭环与推杆验收按[现场顺序](docs/commissioning.md)记录。DRV8874、STS3215 和 ADS1015 属于选配，新接线要单独核对电平和极性。
+本目录的新实现从复位入口到通信协议独立编写。软件证据包含主机回归、C/Python 互操作与 Cortex-M4F 构建。新固件的上板复验、实体 USART6 双向通信、负载闭环与推杆验收按[现场顺序](docs/commissioning.md)记录。DRV8874、STS3215 和 ADS1015 属于选配，新接线要单独核对电平和极性。 [各模块的证据与待验证项](../../docs/status.md#可复验的结果)
 
 ## MaixCAM2 整车应用
 

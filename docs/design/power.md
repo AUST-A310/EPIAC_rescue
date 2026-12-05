@@ -2,7 +2,7 @@
 
 用一块随车电池供给四组负载：左右轮桥、大疆 RoboMaster C 板、5 V 视觉支路和 6 V 伸缩舵机支路。已知电池为格氏、标称约 12 V、2600 mAh。先核对电芯体系、串数、最高充电电压、持续放电和允许回充电流、插头极性、实重及配套充电器，再冻结保险、欠压阈值和线束规格。[竞赛约束](../competition/rules.md) · [动力与执行器](mechanical.md)
 
-现车的 SPT5425LV 使用单独的 5 V 降压支路，红线接 OUT+，棕线回 OUT−，C 板仅引 PWM 信号和参考地。TB6612 接线、3.3 V 逻辑和六芯线确认步骤见[现车整套接线](../../firmware/cboard/docs/compact-wiring.md)。下图是 DRV8874 与 STS3215 配置的供电路径。
+紧凑线束的 SPT5425LV 点测方案使用单独的 5 V 降压支路，C 板仅引 PWM 信号和参考地。TB6612 接线、3.3 V 逻辑和六芯线确认步骤见[紧凑线束手册](../../firmware/cboard/docs/compact-wiring.md)。下图与本页的预算表对应 DRV8874、STS3215 扩展配置。
 
 ![电池、左右轮驱和两路独立稳压的接线框图](../assets/power-tree.png)
 

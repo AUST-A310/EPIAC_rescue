@@ -24,6 +24,9 @@ def build(repo, destination):
         tmp = Path(tmp)
         assets = tmp / "assets"
         assets.mkdir()
+        license_file = repo / "LICENSE"
+        if license_file.is_file():
+            shutil.copyfile(license_file, assets / "LICENSE")
         subprocess.run(
             [
                 sys.executable,

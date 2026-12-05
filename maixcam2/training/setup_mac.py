@@ -76,6 +76,9 @@ def main():
             source = Path(temp) / "cboard"
             source.mkdir()
             shutil.copyfile(cboard / "pyproject.toml", source / "pyproject.toml")
+            license_file = cboard / "LICENSE"
+            if license_file.is_file():
+                shutil.copyfile(license_file, source / "LICENSE")
             shutil.copytree(cboard / "host", source / "host")
             run(
                 [

@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
-          python -m pip install ./source/firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5' 'pillow>=10'
+          python -m pip install -r tools-checkout/maixcam2/requirements-host.txt ./source/firmware/cboard
       - name: Test the exact release sources
         working-directory: source
         run: |

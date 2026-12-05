@@ -16,7 +16,7 @@ python3 -m rescue_vision.inspect_log runs/bench.jsonl
 | `host_call_to_ack_ms` | 每条有效轮速记录取 `received_at_ms − called_ms`。起点是 Python 调用轮速接口前，终点是 SDK 读出并匹配 ACK 时的 Maix 单调时钟。跨度包含本机调度、SDK、可能的时钟同步、两端排队及串口事务。测量线路上的电气延迟需要独立的仪器或端点时间戳。 |
 | `feedback_matched_to_command / feedback_with_wheel_action` | 反馈日志最多约 5 Hz。分母要求其最后动作类型为轮速且序号与会话有效。分子要求记录中先前出现同会话同序号的轮速 ACK，且从 ACK 接收到这条反馈接收时间不超过 250 ms。窗口用于避免跨序号回绕误配。中间的零速保持也会更新最后动作序号。 |
 | `wheel_feedback` | 左右独立，单位 mm/s。每侧各统计板报请求、板报实测和同一反馈行内的绝对偏差。负数为后退，缺失传感器读数不会充当零。每项的 `n` 是自己的有效样本数。反馈中的 `board_ms` 和 `encoder_ms` 属于 C 板，同一帧中的 `received_at_ms` 属于 Maix。跨设备直接相减没有意义。 |
-| `feedback.left_counts / right_counts` | 有符号 32 位左右轮累计计数，物理前进为正。与本行的 `session`、`encoder_ms` 一起用于电脑重建轨迹。无效采集写为 `null`。早期日志缺少这两个字段。见[场地定位台](../../tools/field_viewer/README.md)。 |
+| `feedback.left_counts / right_counts` | 有符号 32 位左右轮累计计数，物理前进为正。与本行的 `session`、`encoder_ms` 一起用于电脑重建轨迹。无效采集写为 `null`。早期日志缺少这两个字段。见[场地定位台](https://github.com/AUST-A310/EPIAC_rescue/blob/main/tools/field_viewer/README.md)。 |
 | `policy_hold_decisions`、`runtime_hold_entries` | 前者计每个策略主动选择 hold 的决策。后者统计调度器写出的原因变化事件，可包括过期、轮速互锁或观测缺失。连续相同保持原因已去重，条数不能换算为停留时长。 |
 | `pusher_phases`、`actuator_cycles_finished` | 前者依次列出阶段切换时刻以及最近一次 C 板轴位置与收拢反馈。旧日志无此反馈时显示 null。该采样是本次决策使用的读数，推进新阶段后的实际结果须看后续反馈。`delivery_finished` 只计机构已完成收拢和释力的周期；得分还需后续画面复核。 |
 | `pose_lost`、`relocated`、`stop_events` | 分别按丢位原因、修正来源计次，并按文件顺序列出主机 STOP、C 板终止原因和推杆中止。一次中止可能同时留下多条事件。板端终止代码为 1 KEY、2 主机 STOP、3 租期、4 故障、5 比赛时间、6 板端控制周期超时（RUNNING 中相隔超过 30 ms）；保留 `faults` 原始位图供核对。 |

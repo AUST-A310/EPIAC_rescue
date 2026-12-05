@@ -1,52 +1,45 @@
 # 工创大赛 · 智能救援 / EPIAC Rescue
 
-安徽理工大学计算机科学与工程学院 A310 智能创新实验室的第十届中国大学生工程实践与创新能力大赛智能救援项目。项目已结项，仓库保留源代码、设计记录，以及可在电脑上复现的测试和回放。
+安徽理工大学计算机科学与工程学院 A310 智能创新实验室的第十届中国大学生工程实践与创新能力大赛智能救援项目。项目已结项。仓库提供大疆 C 板控制、MaixCAM2 视觉策略、双轮编码器里程计及可重复的离线验证。
+
+## 从这里开始
+
+| 想做什么 | 阅读入口 |
+| --- | --- |
+| 第一次下载，先看轨迹、跑测试或生成回放报告 | [使用与复现](docs/getting-started.md) |
+| 看有哪些设计值得学，再找到对应源码和测试 | [架构与学习路线](docs/learning-guide.md) |
+| 查项目做到哪一步、哪些需要实车验证 | [项目进度与改进路线](docs/status.md) |
+| 找硬件接线、任务策略、训练和日志字段 | [完整文档导航](docs/README.md) |
+
+```sh
+git clone https://github.com/AUST-A310/EPIAC_rescue.git
+cd EPIAC_rescue
+```
+
+下载后用桌面浏览器打开本地 `tools/field_viewer/index.html`，点「演示」，或导入仓库里的[合成编码器记录](tools/field_viewer/examples/synthetic-odometry.jsonl)。可以直接看到一段直线、转向、延迟位姿修正，以及采样中断后的轨迹分段。
 
 ## 值得参考的实现
 
-- **把实时控制留在 C 板。** C 板负责双轮编码器、轮速闭环和执行器联锁，MaixCAM2 负责视觉与任务决策。双向协议用会话、序号和反馈关联指令，KEY、超时停轮及执行器互锁可在主机测试中复现。[控制固件与协议](firmware/cboard/README.md)
-- **从原始计数重建运动。** 定位台按板端时间积分双轮累计计数，处理回绕、采样中断和会话切换，并支持按同一坐标系叠加带时间戳的位姿观测。定轮径、轮距及检查闭环漂移的方法可以迁移到其他差速底盘。[里程计与标定](tools/field_viewer/README.md)
-- **把策略复盘和实车验收连起来。** 合成事件可以重复触发观测过期、目标遮挡、停轮与到位核验。实车日志通过事件、帧号和回执关联原始图像，方便定位是哪一步失去证据。[视觉策略与回放](maixcam2/docs/strategy.md) · [日志字段](maixcam2/docs/logs.md)
+- **由 C 板守住动作边界。** 两板之间传递带会话、序号和截止时间的请求。实体 KEY、状态和反馈决定能否运行，板端独立执行到期停机。[固件与协议](firmware/cboard/README.md)
+- **由原始计数重建位姿。** 网页和 SDK 处理计数回绕、重复数据、缺测与会话切换。校正结果和轮式原始轨迹可并排观察。[定位台与实测方法](tools/field_viewer/README.md)
+- **让策略与失败都能重放。** 相机把曝光时刻、检测轮廓、位姿和动作依据写入日志。短用例适合分析一次判断，红蓝 180 秒合成演练适合核对完整流程。[策略与回放](maixcam2/docs/strategy.md) · [日志与报告](maixcam2/docs/logs.md)
 
-## 在电脑上复现
+## 仓库结构
 
-### 编码器定位台
+| 目录 | 包含什么 |
+| --- | --- |
+| [`firmware/cboard/`](firmware/cboard) | STM32F407 固件、板级接口、Python SDK、用途 profile 与主机回归 |
+| [`maixcam2/`](maixcam2) | 应用入口、采图、分割、实测配置、训练、策略及回放 |
+| [`tools/field_viewer/`](tools/field_viewer) | 浏览器定位台、只读桥接、可导入样例及测试 |
+| [`docs/`](docs) | 系统说明、硬件和规则依据、项目进度及验收路线 |
+| [`.github/workflows/`](.github/workflows) | 构建、测试、SDK 和相机包分发 |
 
-直接在桌面浏览器打开 [tools/field_viewer/index.html](tools/field_viewer/index.html)，选择「演示」查看合成轨迹，或导入 JSONL 记录复算。安装 Node.js 18+ 和 Python 3 后可运行算法与数据流测试。
+## 硬件与发布版本
 
-```sh
-cd tools/field_viewer
-node --test test_odometry.js
-python3 -m unittest test_bridge
-```
+已有证据包括 C 板主机与交叉构建、MaixCAM2 主机回归、编码器定位台、合成演练与历史原线束台架。紧凑线束、舵机位置、真实模型表现和整车成绩需要按实际装车条件验证。 [证据与待验证项](docs/status.md#可复验的结果)
 
-### C 板控制逻辑
-
-在仓库根目录运行以下命令。需要 C11 编译器、CMake 3.20+ 和 Python 3.10+。测试涵盖协议收发、控制状态、设备接口、主机 SDK 以及模拟寄存器上的引脚映射。
-
-```sh
-cmake -S firmware/cboard -B build/cboard-host
-cmake --build build/cboard-host
-ctest --test-dir build/cboard-host --output-on-failure
-```
-
-### 180 秒合成演练
-
-使用 Python 3.10+，在仓库根目录运行以下命令。生成器会创建一轮红方差速底盘演练的场地图、配置和事件，再由回放程序比较决策结果。
-
-```sh
-cd maixcam2
-replay_dir="$(mktemp -d)/red-field-rehearsal"
-python3 examples/replay/rehearse.py "$replay_dir" --team red
-python3 main.py replay "$replay_dir/rehearse.json" "$replay_dir/events.jsonl" --compare
-```
-
-## 硬件与验证范围
-
-项目以大疆 C 板、MaixCAM2、TB6612 双 H 桥和带编码器的 MG513X 双轮底盘为参考。接线、引脚复用、驱动电源和上电顺序请查[紧凑线束手册](firmware/cboard/docs/compact-wiring.md)。部署前按[阶段验收记录](docs/validation/acceptance.md)复核实体 KEY、轮向、供电、制动和机构行程，再使用实测参数进行场地联调。
-
-结项时复跑了 9 项 C 板主机测试、8 项定位台测试和红方 180 秒合成回放。回放比对了 4,500 次决策，结果一致。实车调试记录见阶段验收文档，规则以赛事通知为准。[赛题与规则来源](docs/competition/rules.md) · [历史发布](https://github.com/AUST-A310/EPIAC_rescue/releases)
+[历史 Releases](https://github.com/AUST-A310/EPIAC_rescue/releases) 对应原线束。使用紧凑线束时，选同一次提交的相机包及对应板端镜像，按引脚、供电和实体 KEY 顺序复核。 [制品选择](docs/getting-started.md#选择固件与相机包) · [紧凑线束手册](firmware/cboard/docs/compact-wiring.md)
 
 ## 许可
 
-仓库原创代码和文档使用 [MIT 许可证](LICENSE)。第三方工具、依赖及链接指向的原始资料按各自许可使用。
+原创代码和文档使用 [MIT 许可证](LICENSE)。第三方工具、依赖和原始参考资料按各自许可使用。

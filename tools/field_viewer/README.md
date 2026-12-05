@@ -2,6 +2,8 @@
 
 在电脑上查看救援车的轮轴中点、车头方向、两轮累计计数、速度和轨迹。定位只用 C 板的双轮编码器。MaixCAM2 可作为串口转发板，手推测试无需摄像头图像、训练模型或电机指令。
 
+第一次使用可在本地网页点「演示」，也可导入[合成编码器记录](examples/synthetic-odometry.jsonl)。样例包含一段直线、左转、延迟绝对位姿校正和一次采样中断。 [按步骤复现](../../docs/getting-started.md#1-离线看轨迹)
+
 ## 打开与连接
 
 | 用途 | 入口 |
@@ -42,7 +44,7 @@ python3 tools/field_viewer/bridge.py --ssh root@MAIX_IP --app-dir /path/to/rescu
 
 超过 350 ms 的板端样本间隔、单轮增量超过 1.5 m/s 的合理范围、无效计数或会话切换会断开轨迹。此后显示相对移动并提示复核。把车停在已知点，按「设置起点」重建基准。网络延迟会影响电脑上看到的时刻；轨迹按板端时刻积分。
 
-## 接入将来的相机纠偏
+## 导入带时间戳的绝对位姿
 
 以下是 JSONL 格式的一个原始轮样本与一个可选绝对位姿观测。每行一条，`session` 必须是当前 C 板会话，`encoder_ms` 单位为毫秒。位置单位为米，朝向 `yaw` 单位为弧度。
 
@@ -57,7 +59,7 @@ python3 tools/field_viewer/bridge.py --ssh root@MAIX_IP --app-dir /path/to/rescu
 
 ## 代码与复验
 
-- `odometry.js` 定义轮计数、板时钟与绝对观测格式，处理 32 位回绕并积分差速圆弧。
-- `map.js` 绘制标准场地和两条轨迹。`viewer.js` 管理数据源、起点、采样状态与回放。
-- `bridge.py` 在电脑的回环地址提供网页与只读数据流。`maixcam2/rescue_vision/encoder_stream.py` 只握手、同步时钟并查询板端反馈。任务中使用日志旁路，避免第二个客户端建立板端会话。
+- [`odometry.js`](odometry.js) 定义轮计数、板时钟与绝对观测格式，处理 32 位回绕并积分差速圆弧。
+- [`map.js`](map.js) 绘制标准场地和两条轨迹。[`viewer.js`](viewer.js) 管理数据源、起点、采样状态与回放。
+- [`bridge.py`](bridge.py) 在电脑的回环地址提供网页与只读数据流。[`encoder_stream.py`](../../maixcam2/rescue_vision/encoder_stream.py) 握手、同步时钟并查询板端反馈。任务中使用日志旁路，保留运行应用对串口的独占。
 - 在本目录运行 `node --test test_odometry.js` 和 `python3 -m unittest test_bridge`。两组测试均可离线运行。

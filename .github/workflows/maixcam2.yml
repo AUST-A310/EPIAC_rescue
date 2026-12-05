@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install matching board SDK and host vision dependencies
-        run: python -m pip install ../firmware/cboard 'numpy>=1.26,<2.3' 'opencv-python-headless>=4.9,<5' 'pillow>=10'
+        run: python -m pip install -r requirements-host.txt ../firmware/cboard
       - name: Verify perception, geometry, decisions, and firmware integration
         run: python -m unittest discover -s tests -v
       - name: Check desktop encoder localization and relay
@@ -31,6 +31,7 @@ jobs:
           python bundle.py "$RUNNER_TEMP/rescue-maixcam2.zip"
           python -m zipfile -e "$RUNNER_TEMP/rescue-maixcam2.zip" "$RUNNER_TEMP/app"
           cd "$RUNNER_TEMP/app/rescue-maixcam2"
+          test -s LICENSE
           python -m rescue_vision.package_check
           python -S main.py --help
           python -S -c "from rescue_cboard.delivery import SingleDelivery"
